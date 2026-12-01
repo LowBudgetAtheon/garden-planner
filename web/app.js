@@ -382,6 +382,7 @@ function sheetBody() {
     const beds = S.beds.filter(b => inYear(b.id, UI.year).length);
     return `<div class="grab-h"></div><h2>${esc(UI.year)} season</h2><p class="sub">${S.beds.length} beds &amp; containers · ${beds.length} planted</p>
     <p class="note" style="margin-top:8px">Tap a bed or container to plan it. Tap ＋ to add one. Drag a selected item to move it, or its handles to resize.</p>
+    ${gardenIdeasHTML()}<h3 style="font-size:17px;margin-top:16px">Beds &amp; containers</h3>
     <div class="list" style="padding:0;margin-top:10px">${S.beds.map(b => `<button class="lrow" data-act="select" data-id="${esc(b.id)}"><span class="ico" style="width:36px;height:36px;background:${isRound(b) ? 'var(--bag)' : 'var(--bed)'};border-radius:${isRound(b) ? '50%' : '8px'}"></span><span><span class="nm">${esc(b.name)}</span><span class="ds">${esc(inYear(b.id, UI.year).map(p => info(p).short).join(', ') || 'Nothing planned')}</span></span></button>`).join('')}</div>`;
   }
   const it = findItem(UI.sel.t, UI.sel.id); if (!it) { UI.sel = null; return sheetBody(); }
@@ -393,6 +394,8 @@ function sheetBody() {
   if (b.type === 'bag') h += `<div class="sizes" role="radiogroup" aria-label="Bag size">${BAGS.map(([g]) => `<button class="vchip" role="radio" aria-pressed="${N(b.gal, 5) === g}" aria-checked="${N(b.gal, 5) === g}" data-act="gal" data-g="${g}">${g} gal</button>`).join('')}</div>`;
   if (b.type === 'pot') h += `<div class="row" style="align-items:center;margin-top:4px"><span style="flex:0 0 auto;font-weight:800">Pot size</span><button class="btn icon" data-act="potsz" data-d="-1" aria-label="Smaller">−</button><b style="flex:0 0 auto;font-size:20px">${Math.round(N(b.w) * 12)} in</b><button class="btn icon" data-act="potsz" data-d="1" aria-label="Bigger">+</button></div>`;
   h += `<div class="actions">${isBed(b) ? `<button class="btn primary" data-act="planner">Plan squares</button><button class="btn" data-act="size">Size</button>` : `<button class="btn primary" data-act="addplant">Add plant</button><button class="btn" data-act="dup">Add another</button>`}</div>`;
+  if (isRound(b)) h += bedIdeasHTML(b);
+  else h += `<p class="note" style="margin-top:10px">Ideas for this bed are in Plan squares.</p>`;
   h += `<details class="more"${UI.more ? ' open' : ''}><summary data-act="moretoggle">More options</summary>
   <label class="field">Name<input data-f="name" value="${esc(b.name)}"></label>
   <label class="field" style="margin-top:8px">Type<select data-f="type">${Object.entries(TYPE).map(([k, v]) => `<option value="${k}"${b.type === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
@@ -501,7 +504,7 @@ function plannerOv(b) {
   }
   const sp = UI.sq && cells[UI.sq] && plOf(cells[UI.sq]);
   let selCard;
-  if (sp) { const r = info(sp), kd = keyDates(sp); selCard = `<div style="display:flex;align-items:center;gap:10px">${icon(r.c, 52)}<div><h2 style="font-size:21px">${esc(r.label)}</h2><p class="sub">${perText(r.c)}</p></div></div><p style="margin:8px 0 0;font-size:15px">${kd.slice(0, 3).map(([d, t]) => `${esc(t)} ${fmt(d)}`).join(' · ')}</p><button class="btn small" data-act="plant" data-id="${esc(sp.id)}" style="margin-top:8px">Plant details ›</button>`; }
+  if (sp) { const r = info(sp), kd = keyDates(sp); selCard = `<div style="display:flex;align-items:center;gap:10px">${icon(r.c, 52)}<div><h2 style="font-size:21px">${esc(r.label)}</h2><p class="sub">${perText(r.c)}</p></div></div><p style="margin:8px 0 0;font-size:15px">${kd.slice(0, 3).map(([d, t]) => `${esc(t)} ${fmt(d)}`).join(' · ')}</p>${squareNotes(b, UI.sq)}<button class="btn small" data-act="plant" data-id="${esc(sp.id)}" style="margin-top:8px">Plant details ›</button>`; }
   else selCard = `<h2 style="font-size:19px">${UI.sq ? 'Empty square' : 'Pick a plant below'}</h2><p class="sub">Then tap or drag across squares. Tap a filled square again to clear it.</p>`;
   const tots = ps.filter(p => counts[p.id]).map(p => { const r = info(p), q = perSq(r.c), n = counts[p.id], pl = q.per > 1 ? Math.floor(n / q.per) : n * q.n; return `<div class="tot" style="--c:${r.color}"><span>${esc(r.short)}</span><span class="note">${n} sq · ${pl} plant${pl === 1 ? '' : 's'}</span></div>`; }).join('');
   const gridHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:4px;flex:none"><span class="endlbl">${g.horiz ? 'West end' : 'Street end'}</span>
@@ -512,6 +515,7 @@ function plannerOv(b) {
   ${g.full > 1 ? `<div class="seg" role="radiogroup" aria-label="Squares across">${acrossOpts.map(n => `<button role="radio" aria-checked="${a === n}" data-act="across" data-n="${n}">${n === g.full ? `Full grid · ${n} across` : n === 1 ? 'Center row · 1 across' : `Centered · ${n} across`}</button>`).join('')}</div>` : ''}
   <div class="planner${side ? '' : ' stack'}">${gridHTML}<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:10px;${side ? '' : 'width:100%'}"><section class="card">${selCard}</section>
   <section style="display:flex;flex-direction:column;gap:6px"><h3 style="font-size:17px">In this bed</h3>${tots || '<p class="note">No squares planned yet.</p>'}<p class="note">${total - used} squares free</p></section></div></div>
+  <div style="padding:0 16px 12px">${bedIdeasHTML(b)}</div>
   <div class="palette"><p class="note" style="margin:0 14px 8px;font-weight:700">Plant to place</p><div class="tools">${ps.map(p => { const r = info(p); return `<button class="tool" aria-pressed="${UI.tool === p.id}" data-act="tool" data-id="${esc(p.id)}">${icon(r.c, 30)}${esc(r.short)}</button>`; }).join('')}
   <button class="tool" data-act="addplant"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add plant</button>
   <button class="tool" aria-pressed="${UI.tool === 'erase'}" data-act="tool" data-id="erase"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20H9L4 15a2 2 0 010-3l8-8a2 2 0 013 0l5 5a2 2 0 010 3l-8 8"/><path d="M8 10l7 7"/></svg>Eraser</button></div></div></div></div>`;
@@ -599,8 +603,18 @@ function pickerBS() {
   <button class="btn" data-act="newcrop" style="width:100%;margin-top:12px">Not listed? Add your own plant</button>`, 'Add a plant');
 }
 function bedPickBS() {
-  const opts = S.beds.filter(b => !inYear(b.id, UI.year).some(p => p.perennial));
-  return bsWrap(`<h2 style="font-size:22px;margin-bottom:8px">Plant in which bed?</h2><div class="list" style="padding:0">${opts.map(b => `<button class="lrow" data-act="intobed" data-id="${esc(b.id)}"><span class="ico" style="width:36px;height:36px;background:${isRound(b) ? 'var(--bag)' : 'var(--bed)'};border-radius:${isRound(b) ? '50%' : '8px'}"></span><span><span class="nm">${esc(b.name)}</span><span class="ds">${esc(sizeText(b))}</span></span></button>`).join('')}</div>`, 'Choose a bed');
+  const c = UI.ov && UI.ov.t === 'crop' ? cropByKey(UI.ov.k) : null;
+  const rows = S.beds.filter(b => !inYear(b.id, UI.year).some(p => p.perennial && cropOf(p).cat === 'Fruit')).map(b => {
+    if (!c) return { b, s: 0, t: sizeText(b) };
+    if (inYear(b.id, UI.year).some(p => cropOf(p).k === c.k)) return { b, s: -1, t: 'Already growing here', dim: 1 };
+    const f = cropFit(c, bedCtx(b));
+    if (!f) return { b, s: 0, t: sizeText(b) };
+    if (f.no) return { b, s: -5, t: 'Not ideal: ' + f.no, bad: 1 };
+    return { b, s: f.s, t: f.why.join(' · ') || sizeText(b) };
+  });
+  if (c) rows.sort((a, z) => z.s - a.s);
+  const best = c && rows[0] && rows[0].s > 1 ? rows[0].b.id : null;
+  return bsWrap(`<h2 style="font-size:22px;margin-bottom:4px">${c ? 'Where should ' + esc(lc(nm(c))) + ' go?' : 'Plant in which bed?'}</h2>${c ? '<p class="note" style="margin:0 0 8px">Best fits first, based on sun, neighbors and what grew there before.</p>' : ''}<div class="list" style="padding:0">${rows.map(r => `<button class="lrow" data-act="intobed" data-id="${esc(r.b.id)}"${r.dim ? ' style="opacity:.6"' : ''}><span class="ico" style="width:36px;height:36px;background:${isRound(r.b) ? 'var(--bag)' : 'var(--bed)'};border-radius:${isRound(r.b) ? '50%' : '8px'}"></span><span style="flex:1;min-width:0"><span class="nm">${esc(r.b.name)}${r.b.id === best ? ' <span class="pchip" style="--c:var(--leaf);padding:1px 8px;font-size:13px">Best fit</span>' : ''}</span><span class="ds"${r.bad ? ' style="color:var(--warn)"' : ''}>${esc(r.t)}</span></span></button>`).join('')}</div>`, 'Choose a bed');
 }
 function newCropBS() {
   return bsWrap(`<h2 style="font-size:22px;margin-bottom:8px">Add your own plant</h2>
@@ -610,6 +624,206 @@ function newCropBS() {
   <div class="row" style="margin-top:8px"><label class="field">Days to harvest<input id="ncD" type="number" min="1" placeholder="—"></label><label class="field">Spacing (in)<input id="ncSp" type="number" min="1" placeholder="—"></label></div>
   <label style="display:flex;align-items:center;gap:10px;min-height:44px"><input type="checkbox" id="ncPer" style="width:22px;height:22px"> Comes back every year</label>
   <button class="btn primary" data-act="savecrop" style="width:100%;margin-top:6px">Save plant</button>`, 'Add your own plant');
+}
+
+
+/* ---------------- suggestions ---------------- */
+const SETOF = s => new Set(s.trim().split(/\s+/));
+const G_BRASS = 'kale collards broccoli broccoliraab cauliflower cabbage napa brussels kohlrabi', G_SQ = 'zucchini summersquash wsquash pumpkin',
+  G_BEAN = 'bushbean polebean drybean runnerbean limabean cowpea edamame', G_ALL = 'onion garlic leek shallot chives scallion', G_TREE = 'apple pear peach cherry plum fig';
+const SHADEOK = SETOF('lettuce spinach chard arugula mustardgreens mizuna tatsoi komatsuna bokchoy endive radicchio sorrel orach mache claytonia kale collards broccoliraab radish turnip beet pea parsley cilantro chervil mint lemonbalm chives scallion shiso celery');
+const FULLSUN = new Set([...CROPS.filter(c => ['Fruiting veg', 'Squash & melons', 'Fruit'].includes(c.cat)).map(c => c.k),
+  ...'sweetpotato peanut yacon sunchoke bushbean polebean drybean runnerbean limabean edamame cowpea chickpea lentil basil rosemary lavender thyme oregano sage lemongrass stevia sunflower zinnia cosmos marigold amaranth'.split(' ')]);
+const CLIMB = SETOF('polebean runnerbean limabean cowpea pea sweetpea cucumber cucamelon melon gourd luffa malabar tomato grape blackberry');
+const SPRAWL = SETOF('zucchini summersquash wsquash pumpkin watermelon melon gourd luffa sweetpotato cucumber');
+const SPREADS = SETOF('mint lemonbalm horseradish sunchoke raspberry blackberry catnip oregano');
+const BEE = SETOF('borage lavender zinnia cosmos sunflower calendula chamomile catnip oregano thyme dill marigold nasturtium');
+const GUARD = SETOF('nasturtium marigold calendula basil dill chives garlic borage');
+const NEEDBEE = c => c.f === 'cuc' || ['Fruit'].includes(c.cat) || ['eggplant', 'pepper', 'hotpepper', 'tomatillo', 'strawberry'].includes(c.k);
+const COMMON = SETOF('tomato pepper basil lettuce cucumber zucchini bushbean polebean pea carrot radish spinach kale onion garlic marigold nasturtium dill parsley cilantro chives beet chard zinnia borage');
+const FALLOK = SETOF('kale collards spinach lettuce arugula radish turnip bokchoy tatsoi mizuna mache claytonia broccoliraab kohlrabi beet mustardgreens cilantro chard pea garlic shallot');
+const EARLY = SETOF('radish arugula spinach lettuce pea mizuna tatsoi mache scallion mustardgreens bokchoy kohlrabi turnip');
+const MINGAL0 = { 'Leafy greens': 2, Herbs: 2, 'Cabbage family': 5, 'Roots & tubers': 5, 'Onion family': 2, 'Beans & peas': 3, 'Fruiting veg': 5, 'Squash & melons': 15, Fruit: 15, Flowers: 2 };
+const MINGAL = { tomato: 10, tomatillo: 10, corn: 15, popcorn: 15, cucamelon: 3, okra: 7, pepper: 3, hotpepper: 3, zucchini: 10, summersquash: 10, pumpkin: 25, watermelon: 20, melon: 10,
+  radish: 1, lettuce: 1, spinach: 1, arugula: 1, mizuna: 1, tatsoi: 1, mache: 1, claytonia: 1, kale: 3, collards: 5, chard: 3, malabar: 3, amaranth: 3, brussels: 7, horseradish: 7,
+  carrot: 3, beet: 3, potato: 10, sweetpotato: 10, ginger: 3, yacon: 15, sunchoke: 15, celeriac: 3, leek: 3, polebean: 5, drybean: 5, runnerbean: 7, fava: 5, basil: 1, parsley: 1,
+  cilantro: 1, chives: 1, thyme: 1, rosemary: 5, lavender: 5, sage: 3, lemongrass: 5, fennel: 3, celery: 3, sunflower: 5, strawberry: 2, blueberry: 15, fig: 15, raspberry: 10,
+  blackberry: 10, apple: 25, pear: 25, peach: 25, cherry: 25, plum: 25, rhubarb: 15, asparagus: 999, artichoke: 15, sweetpea: 3 };
+const minGal = c => MINGAL[c.k] ?? MINGAL0[c.cat] ?? 5;
+const PAIRS = (a, b) => a.split(' ').flatMap(x => b.split(' ').map(y => [x, y]));
+const GOOD = [
+  ...PAIRS('tomato', 'basil carrot parsley marigold borage nasturtium onion garlic chives lettuce celery asparagus'),
+  ...PAIRS('pepper hotpepper', 'basil onion carrot marigold oregano'),
+  ...PAIRS('eggplant', 'bushbean marigold thyme'), ...PAIRS('okra', 'pepper eggplant'),
+  ...PAIRS('cucumber', 'dill nasturtium bushbean polebean pea radish sunflower marigold lettuce corn'),
+  ...PAIRS(G_SQ, 'nasturtium borage corn polebean marigold radish'), ...PAIRS('melon watermelon', 'nasturtium marigold radish borage'),
+  ...PAIRS('corn popcorn', 'polebean runnerbean wsquash pumpkin zucchini cucumber sunflower pea'),
+  ...PAIRS(G_BEAN, 'carrot rosemary marigold savory'), ...PAIRS('bushbean', 'potato strawberry beet'),
+  ...PAIRS('pea', 'carrot radish spinach lettuce turnip mint'),
+  ...PAIRS('lettuce', 'radish carrot chives strawberry beet scallion'), ...PAIRS('spinach', 'strawberry radish'),
+  ...PAIRS(G_BRASS, 'dill onion garlic nasturtium thyme sage rosemary chamomile beet celery mint'),
+  ...PAIRS('carrot', 'onion leek chives rosemary sage radish'), ...PAIRS('beet', 'onion garlic'),
+  ...PAIRS('onion garlic leek shallot', 'strawberry chamomile'), ...PAIRS('potato', 'marigold horseradish'),
+  ...PAIRS('strawberry', 'borage thyme chives'), ...PAIRS('dill', 'lettuce onion'), ...PAIRS('chard', 'onion bushbean'),
+  ...PAIRS(G_TREE, 'chives nasturtium calendula garlic'), ...PAIRS('grape', 'chives oregano'), ...PAIRS('asparagus', 'parsley basil'),
+];
+const BAD = [
+  ...PAIRS('tomato', 'potato corn popcorn fennel kohlrabi'), ...PAIRS('potato', 'cucumber zucchini summersquash wsquash pumpkin sunflower raspberry watermelon'),
+  ...PAIRS('dill', 'carrot tomato'), ...PAIRS('sunflower', 'polebean'), ...PAIRS('strawberry', G_BRASS), ...PAIRS('asparagus', G_ALL),
+  ...PAIRS('polebean runnerbean', 'beet'), ...PAIRS('cucumber', 'sage'),
+];
+const pairKey = (a, b) => a < b ? a + '|' + b : b + '|' + a;
+const GOODS = new Set(GOOD.map(p => pairKey(...p))), BADS = new Set(BAD.map(p => pairKey(...p)));
+const isGood = (a, b) => GOODS.has(pairKey(a.k, b.k));
+const isBad = (a, b) => a.k !== b.k && (BADS.has(pairKey(a.k, b.k)) || (a.f === 'leg' && b.f === 'all') || (a.f === 'all' && b.f === 'leg'));
+const AFTER = { leg: ['bra', 'sol', 'cuc'], sol: ['leg', 'all', 'ama', 'ast'], bra: ['api', 'all', 'leg'], cuc: ['leg', 'bra'], api: ['leg'], all: ['leg'], ama: ['leg'], ast: ['leg', 'bra'] };
+const ROTFAM = SETOF('sol cuc bra all api');
+const SUNTXT = { full: 'Full sun', part: 'Part sun', shade: 'Shade' };
+const rectOf = o => ({ x: N(o.x), y: N(o.y), w: N(o.w), h: N(o.h) });
+const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const gapBetween = (a, b) => Math.hypot(Math.max(0, a.x - (b.x + b.w), b.x - (a.x + a.w)), Math.max(0, a.y - (b.y + b.h), b.y - (a.y + a.h)));
+const potGal = b => b.type === 'bag' ? N(b.gal, 5) : b.type === 'pot' ? Math.max(1, Math.round(.0034 * (N(b.w) * 12) ** 3)) : b.type === 'movable' ? Math.round(N(b.w) * N(b.h) * .75 * 7.48) : 999;
+const lc = s => s.charAt(0).toLowerCase() + s.slice(1);
+const nm = c => c.n.replace(/\s*\(.*\)$/, '');
+
+/* what a bed's surroundings look like this season */
+function bedCtx(b) {
+  const Y = yard(), y = +UI.year, R = rectOf(b), cx = R.x + R.w / 2, cy = R.y + R.h / 2;
+  const here = inYear(b.id, y).map(p => ({ ...cropOf(p), p }));
+  const z = zoneAt(cx, cy), tree = Y.features.find(f => f.kind === 'tree' && Math.hypot(N(f.x) - cx, N(f.y) - cy) < N(f.r, 5));
+  const sun = tree ? 'shade' : z ? z.sun : '';
+  const trel = Y.features.some(f => f.kind === 'trellis' && overlap(R, rectOf(f)));
+  const door = Y.features.find(f => f.kind === 'door' && Math.hypot(N(f.x) - cx, N(f.y) - cy) < 12);
+  const cont = !isBed(b) || b.type === 'movable', gal = potGal(b), narrow = isBed(b) && Math.min(R.w, R.h) <= 2.5;
+  const past = isRound(b) ? [] : S.plantings.filter(p => p.bedId === b.id && !p.perennial && (y - p.year === 1 || y - p.year === 2));
+  const pastFam = new Set(past.map(p => cropOf(p).f).filter(f => ROTFAM.has(f)));
+  const lastY = [...new Set(S.plantings.filter(p => p.bedId === b.id && !p.perennial && y - p.year === 1).map(p => cropOf(p).f))];
+  const near = S.beds.filter(o => o.id !== b.id && gapBetween(R, rectOf(o)) <= 3);
+  const nearP = near.flatMap(o => inYear(o.id, y).map(p => ({ ...cropOf(p), bed: o.name })));
+  return { b, R, here, z, tree, sun, trel, door, cont, gal, narrow, past, pastFam, lastY, near, nearP };
+}
+/* how well a plant suits a bed: score, reasons, or why not */
+function cropFit(c, X) {
+  let s = 0; const why = [];
+  if (X.here.some(r => r.k === c.k)) return null;
+  if (c.per) { if (!(isRound(X.b) && (c.cat === 'Herbs' || c.k === 'strawberry'))) return null; s += 1; why.push('comes back every year'); }
+  if (X.sun === 'shade') { if (SHADEOK.has(c.k)) { s += 2; why.push('handles shade'); } else if (FULLSUN.has(c.k)) return { no: 'needs more sun' }; else s -= 1; }
+  else if (X.sun === 'part') { if (FULLSUN.has(c.k)) { s -= 1; why.push('may yield less in part sun'); } else if (SHADEOK.has(c.k)) { s += 1; why.push('happy in part sun'); } }
+  else if (X.sun === 'full' && FULLSUN.has(c.k)) { s += 1; why.push('loves full sun'); }
+  if (X.trel && CLIMB.has(c.k)) { s += 2; why.push('climbs the trellis'); }
+  if (X.door && ['basil', 'parsley', 'cilantro', 'dill', 'chives', 'thyme', 'mint', 'rosemary', 'scallion'].includes(c.k)) { s += 2; why.push('handy to snip by the door'); }
+  if (isRound(X.b)) { if (minGal(c) > X.gal) return { no: `needs ${minGal(c) >= 999 ? 'the ground' : minGal(c) + '+ gal'}` }; s += 1; if (SPREADS.has(c.k)) { s += 1; why.push('a pot keeps it from spreading'); } }
+  else if (X.b.type === 'movable' && minGal(c) > X.gal) return { no: 'too big for this bed' };
+  if (!isRound(X.b) && SPREADS.has(c.k)) s -= 2;
+  if (X.narrow && SPRAWL.has(c.k) && !CLIMB.has(c.k)) s -= 3;
+  if (X.narrow && SPRAWL.has(c.k) && CLIMB.has(c.k) && !X.trel) { s -= 1; why.push('needs training up'); }
+  if (X.pastFam.has(c.f)) return { no: `${lc(FAMILY[c.f] || 'same family')} grew here recently` };
+  for (const lf of X.lastY) if ((AFTER[lf] || []).includes(c.f)) { s += 1; why.push(`good after last year’s ${lc(FAMILY[lf] || '')}`); break; }
+  const goodW = new Map(); let clash = null;
+  for (const r of X.here) { if (isGood(c, r)) { if (!goodW.has(nm(r))) s += 2; goodW.set(nm(r), ''); } if (isBad(c, r)) clash = clash || nm(r); }
+  for (const r of X.nearP) { if (isGood(c, r)) { if (!goodW.has(nm(r))) { s += 1; goodW.set(nm(r), r.bed); } } if (isBad(c, r)) clash = clash || `${nm(r)} in ${r.bed}`; }
+  if (c.k === 'fennel' && X.here.length) clash = clash || 'most plants';
+  if (clash) return { no: `doesn’t mix with ${lc(clash)}` };
+  if (goodW.size) why.push('good with ' + [...goodW].slice(0, 2).map(([n, bd]) => lc(n) + (bd ? ' in ' + bd : '')).join(' and '));
+  if (X.here.some(r => r.cat === 'Fruiting veg' || r.f === 'cuc') && (BEE.has(c.k) || GUARD.has(c.k)) && !X.here.some(r => BEE.has(r.k) || GUARD.has(r.k))) { s += 1; why.push(BEE.has(c.k) ? 'brings in bees' : 'helps keep pests off'); }
+  const mine = myVarieties(c.k); if (mine.length) { s += 1; why.push(`you have ‘${mine[0]}’`); }
+  if (COMMON.has(c.k)) s += .4;
+  return { s, why: [...new Set(why)] };
+}
+function bedIdeas(b) {
+  const X = bedCtx(b), y = +UI.year, notes = [];
+  const per = X.here.find(r => r.per && r.cat === 'Fruit');
+  if (per) {
+    notes.push({ t: `${nm(per)} lives here every year. Low plants around the base can help: chives and garlic for pests, nasturtium and calendula for bees.` });
+    const out = ['chives', 'nasturtium', 'calendula', 'garlic'].filter(k => !X.here.some(r => r.k === k)).map(k => ({ c: CROP[k], s: 1, why: ['good under fruit trees'] }));
+    return { X, notes, crops: out };
+  }
+  if (X.tree) notes.push({ t: `Under the ${X.tree.label || 'tree'}: shade and root competition, so leafy greens do best.` });
+  else notes.push({ t: X.z ? `Light here: ${lc(SUNTXT[X.z.sun] || 'full sun')}.` : 'No sun area marked here, so light isn’t factored in.' });
+  if (X.trel) notes.push({ t: 'Has a trellis, so climbers make the most of it.' });
+  if (isRound(b)) notes.push({ t: `Holds about ${X.gal} gallons of soil.` });
+  else if (X.narrow) notes.push({ t: `Only ${ftin(Math.min(X.R.w, X.R.h))} wide, so squash and melons would spill out unless trained up.` });
+  if (X.past.length) notes.push({ t: `Recently here: ${[...new Set(X.past.map(p => `${nm(cropOf(p))} (${p.year})`))].join(', ')}. Those families are skipped below.` });
+  if (X.near.length) notes.push({ t: `Within 3 ft: ${X.near.map(o => o.name).join(', ')}.` });
+  const seen = new Set();
+  for (const a of X.here) {
+    for (const n of X.here.concat(X.nearP)) { if (a === n) continue; const k = pairKey(a.k, n.k) + (n.bed || ''); if (seen.has(k)) continue; seen.add(k);
+      if (isBad(a, n)) notes.push({ bad: 1, t: `${nm(a)} and ${lc(nm(n))}${n.bed ? ` (in ${n.bed})` : ''} don’t grow well together.` });
+      else if (isGood(a, n) && !n.bed) notes.push({ good: 1, t: `${nm(a)} and ${lc(nm(n))} are good partners.` }); }
+    if (!isRound(b) && SPREADS.has(a.k)) notes.push({ bad: 1, t: `${nm(a)} spreads by its roots and can take over a bed. A pot keeps it in check.` });
+    if (X.sun === 'shade' && FULLSUN.has(a.k)) notes.push({ bad: 1, t: `${nm(a)} wants full sun; it will struggle here.` });
+    if (isRound(b) && minGal(a) > X.gal && minGal(a) < 999) notes.push({ bad: 1, t: `${nm(a)} does best with ${minGal(a)}+ gallons.` });
+  }
+  /* timing gaps: room before or after what's planned */
+  const ann = inYear(b.id, y).filter(p => !p.perennial && +p.year === y).map(p => ({ p, P: plan(p) }));
+  if (ann.length && !isRound(b)) {
+    const L = md(y, sett().lastFrost), first = ann.map(o => o.P.out || o.P.sow).filter(Boolean).sort((a, c) => a - c)[0];
+    const end = ann.map(o => o.P.he).filter(Boolean).sort((a, c) => c - a)[0];
+    if (first && first > addD(L, 14) && first.getMonth() < 8) {
+      const ks = [...EARLY].filter(k => { const c = CROP[k]; if (c.s == null) return false; return addD(addD(L, c.s * 7), c.d) <= first && cropFit(c, { ...X, here: [] }) && !cropFit(c, { ...X, here: [] }).no; }).slice(0, 4);
+      if (ks.length) notes.push({ t: `Empty until about ${fmt(first)}: time for a quick spring crop first.`, ks });
+    }
+    if (end && end < new Date(y, 7, 20)) {
+      const ks = [...FALLOK].filter(k => { const f = cropFit(CROP[k], { ...X, here: [], lastY: [...new Set([...X.lastY, ...X.here.map(r => r.f)])], pastFam: new Set([...X.pastFam, ...X.here.map(r => r.f).filter(f => ROTFAM.has(f))]) }); return f && !f.no; }).sort((a, c) => COMMON.has(c) - COMMON.has(a)).slice(0, 4);
+      if (ks.length) notes.push({ t: `Free from about ${fmt(end)}: room for a fall crop.`, ks });
+    }
+  }
+  if (isBed(b) && !isRound(b)) { const g = gridOf(b), lay = layoutOf(b.id, y), a = acrossOf(b, lay), used = Object.keys(cellsOf(b, lay, a)).length; if (used && used < g.L * a) notes.push({ t: `${g.L * a - used} of ${g.L * a} squares still free.` }); }
+  const out = [];
+  for (const c of CROPS) { const f = cropFit(c, X); if (f && !f.no && f.s > 0.5) out.push({ c, ...f }); }
+  out.sort((a, c) => c.s - a.s);
+  return { X, notes, crops: out.slice(0, 6) };
+}
+/* neighbours of one square in the planner */
+function squareNotes(b, k) {
+  const g = gridOf(b), lay = layoutOf(b.id, UI.year), a = acrossOf(b, lay), cells = cellsOf(b, lay, a), pid = cells[k], p = pid && plOf(pid);
+  if (!p) return '';
+  let pos, row; if (k.includes('~')) [pos, row] = k.split('~').map(Number); else { const [cc, rr] = k.split('-').map(Number); pos = g.horiz ? cc : rr; row = g.horiz ? rr : cc; }
+  const me = cropOf(p), good = new Set(), bad = new Set();
+  for (let dp = -1; dp <= 1; dp++) for (let dr = -1; dr <= 1; dr++) { if (!dp && !dr) continue; const q = cells[keyOf(g, a, pos + dp, row + dr)], o = q && q !== pid && plOf(q); if (!o) continue; const c = cropOf(o); if (isBad(me, c)) bad.add(nm(c)); else if (isGood(me, c)) good.add(nm(c)); }
+  return [...bad].map(n => `<p class="idea-l bad">Next to ${esc(lc(n))}: they don’t grow well together.</p>`).join('') + [...good].map(n => `<p class="idea-l good">Next to ${esc(lc(n))}: good partners.</p>`).join('');
+}
+function suggRow(o, act, bedId) {
+  return `<div class="sugg"><span class="ico" style="width:40px;height:40px;background:${tint(o.c.c2, 25)}">${icon(o.c, 32)}</span><span style="flex:1;min-width:0"><b>${esc(o.c.n)}</b><span class="note" style="display:block">${esc(o.why.join(' · ') || 'a good fit')}</span></span><button class="btn small" data-act="${act}" data-k="${o.c.k}"${bedId ? ` data-bed="${esc(bedId)}"` : ''}>Add</button></div>`;
+}
+function ideaChips(ks, bedId) { return `<div class="pchips" style="margin-top:6px">${ks.map(k => CROP[k]).filter(Boolean).map(c => `<button class="pchip" style="--c:${c.c2}" data-act="${bedId ? 'suggadd' : 'crop'}" data-k="${c.k}"${bedId ? ` data-bed="${esc(bedId)}"` : ''}>${icon(c, 24)}${esc(c.n)}</button>`).join('')}</div>`; }
+function bedIdeasHTML(b) {
+  const I = bedIdeas(b);
+  return `<section class="ideas"><h3>Ideas for this ${isRound(b) ? 'container' : 'bed'}</h3>${I.notes.map(n => `<div class="idea-l${n.bad ? ' bad' : n.good ? ' good' : ''}">${esc(n.t)}${n.ks ? ideaChips(n.ks, b.id) : ''}</div>`).join('')}
+  ${I.crops.length ? `<h4>Would fit well</h4>${I.crops.map(o => suggRow(o, 'suggadd', b.id)).join('')}` : '<p class="note">No strong matches here. Marking sun and shade on the map helps.</p>'}</section>`;
+}
+/* the whole garden: what's missing */
+function gardenIdeas() {
+  const y = +UI.year, ps = S.plantings.filter(p => +p.year === y || (p.perennial && +p.year <= y)), cs = ps.map(cropOf);
+  const hasK = k => cs.some(c => c.k === k), any = f => cs.some(f), out = [];
+  if (!ps.length) return [{ t: 'Nothing planned yet', d: 'Start with a few easy, productive crops.', ks: ['tomato', 'bushbean', 'lettuce', 'zucchini'] }];
+  const needBee = cs.filter(NEEDBEE);
+  if (needBee.length && !any(c => BEE.has(c.k) && c.cat !== 'Herbs')) out.push({ t: 'Bring in pollinators', d: `${[...new Set(needBee.map(nm))].slice(0, 3).join(', ')} need bees to set fruit. A few flowers tucked into beds or pots make a real difference.`, ks: ['borage', 'zinnia', 'calendula', 'cosmos'] });
+  const pesty = cs.filter(c => c.f === 'bra' || c.k === 'tomato' || c.f === 'cuc');
+  if (pesty.length && !any(c => ['nasturtium', 'marigold', 'calendula'].includes(c.k))) out.push({ t: 'Add pest helpers', d: `Nasturtiums draw aphids away from ${lc(nm(pesty[0]))}, and marigolds help with whiteflies and soil pests.`, ks: ['nasturtium', 'marigold'] });
+  if (!any(c => c.cat === 'Herbs')) { const ks = []; if (any(c => c.f === 'sol')) ks.push('basil', 'cilantro'); if (any(c => c.f === 'cuc' || c.f === 'bra')) ks.push('dill'); ks.push('parsley', 'chives'); out.push({ t: 'No herbs yet', d: 'Herbs are easy, fit in small spaces and many help their neighbors.', ks: [...new Set(ks)].slice(0, 4) }); }
+  else if (any(c => c.k === 'tomato') && !hasK('basil')) out.push({ t: 'Basil for the tomatoes', d: 'The classic pairing: grows well beside tomatoes and you’ll use them together.', ks: ['basil'] });
+  if (!any(c => c.f === 'leg')) out.push({ t: 'Add beans or peas', d: 'They feed nitrogen back into the soil, which sets up next year’s crops in that bed.', ks: ['bushbean', 'polebean', 'pea'] });
+  const P = ps.filter(p => !p.perennial && +p.year === y).map(p => plan(p)), firstH = P.map(q => q.hs).filter(Boolean).sort((a, b) => a - b)[0];
+  const perEarly = ps.some(p => { const q = plan(p, y); return q.per && q.hs && q.hs < new Date(y, 5, 1); });
+  if (firstH && firstH > new Date(y, 5, 10) && !perEarly) out.push({ t: 'Nothing to pick until ' + fmt(firstH), d: 'Cool-season crops sown in early spring are ready in May, before the summer crops get going.', ks: ['pea', 'radish', 'spinach', 'lettuce'] });
+  const fallBeds = S.beds.filter(b => isBed(b) && !isRound(b)).filter(b => { const a = inYear(b.id, y).filter(p => !p.perennial && +p.year === y); if (!a.length) return false; const e = a.map(p => plan(p).he).filter(Boolean).sort((x, z) => z - x)[0]; return e && e < new Date(y, 7, 20); });
+  if (fallBeds.length && !ps.some(p => { const c = cropOf(p); return c.sf != null || (FALLOK.has(c.k) && plan(p).sow && plan(p).sow.getMonth() >= 6); })) out.push({ t: 'Fall crops', d: `${fallBeds.slice(0, 3).map(b => b.name).join(', ')} ${fallBeds.length > 1 ? 'are' : 'is'} done by late summer. Kale, spinach and radishes grow into fall; garlic goes in for next year.`, ks: ['kale', 'spinach', 'radish', 'garlic'] });
+  const GROUPS = [['Roots & tubers', 'root crops', ['carrot', 'beet']], ['Cabbage family', 'the cabbage family', ['kale', 'broccoli']], ['Onion family', 'onions or garlic', ['onion', 'garlic']]];
+  const miss = GROUPS.filter(([cat]) => !any(c => c.cat === cat));
+  if (miss.length) out.push({ t: 'A few gaps in variety', d: `Nothing from ${miss.map(m => m[1]).join(', ').replace(/, ([^,]*)$/, ' or $1')} this year. A little of each spreads the harvest and makes rotating easier.`, ks: miss.flatMap(m => m[2]).slice(0, 4) });
+  if (!any(c => c.cat === 'Leafy greens')) out.push({ t: 'Salad greens', d: 'Lettuce and greens are quick, take little room and fill gaps between bigger crops.', ks: ['lettuce', 'arugula', 'spinach', 'chard'] });
+  const fam = {}; S.beds.filter(b => !isRound(b)).forEach(b => { const f = new Set(inYear(b.id, y).filter(p => !p.perennial).map(p => cropOf(p).f).filter(f => ROTFAM.has(f))); f.forEach(x => fam[x] = (fam[x] || 0) + 1); });
+  const nb = S.beds.filter(b => isBed(b) && !isRound(b)).length, top = Object.entries(fam).sort((a, b) => b[1] - a[1])[0];
+  if (top && nb >= 3 && top[1] >= Math.max(3, nb * .5)) out.push({ t: `Lots of ${lc(FAMILY[top[0]] || '')}`, d: `It’s in ${top[1]} beds this year, so next year there will be few beds left where it can rotate to.` });
+  const unused = S.seeds.filter(s => !s.custom && s.crop && CROP[matchCrop(s.crop) || s.crop]).filter(s => { const k = matchCrop(s.crop) || s.crop; return !ps.some(p => cropOf(p).k === k); });
+  if (unused.length) out.push({ t: 'Seeds you have but haven’t planted', d: unused.slice(0, 4).map(s => { const n = CROP[matchCrop(s.crop) || s.crop].n; return s.variety && s.variety.toLowerCase() !== n.toLowerCase() && s.variety.toLowerCase() !== String(s.crop).toLowerCase() ? `${n} ‘${s.variety}’` : n; }).join(', '), ks: [...new Set(unused.map(s => matchCrop(s.crop) || s.crop))].slice(0, 4) });
+  return out;
+}
+function gardenIdeasHTML() {
+  const I = gardenIdeas();
+  if (!I.length) return `<section class="ideas"><h3>Round out the garden</h3><p class="note">The ${UI.year} plan already covers the basics: pollinators, herbs, legumes and a spread of harvests.</p></section>`;
+  return `<section class="ideas"><h3>Round out the garden</h3>${I.map(i => `<div class="idea"><h4>${esc(i.t)}</h4><p>${esc(i.d)}</p>${i.ks ? ideaChips(i.ks) : ''}</div>`).join('')}<p class="note">Tap a plant to see where it would fit best.</p></section>`;
 }
 
 /* ---------------- render ---------------- */
@@ -755,6 +969,7 @@ document.addEventListener('click', e => {
     case 'cropvar': UI.cropVar = UI.cropVar === d.v ? null : d.v; renderOv(); break;
     case 'addvar': { const v = ($('#cvIn').value || '').trim(), c = cropByKey(UI.ov.k); if (!v || !c) break; rememberVariety(c.k, v); UI.cropVar = v; commit(); break; }
     case 'plantin': UI.bs = 'bed'; renderBS(); break;
+    case 'suggadd': UI.pick = { bedId: d.bed, step: 'var', k: d.k, v: '', custom: '', q: '', cat: 'All' }; UI.bs = 'pick'; renderBS(); break;
     case 'intobed': { const p = newPlanting(d.id, UI.ov.k, UI.cropVar || ''); UI.bs = null; UI.ov = { t: 'plant', id: p.id }; commit(); break; }
     case 'delcrop': { if (UI.confirm !== 'delcrop') { UI.confirm = 'delcrop'; renderOv(); break; } UI.confirm = null; const id = UI.ov.k.slice(3); S.seeds = S.seeds.filter(s => s.id !== id); UI.ov = null; commit(); break; }
     case 'newcrop': UI.bs = 'newcrop'; renderBS(); break;
@@ -829,6 +1044,7 @@ window.gpBack = () => {
 applyTheme();
 (async () => {
   if (!load()) { try { const r = await fetch('seed.json'); if (r.ok) { importAll(await r.json()); save(); } } catch (e) {} }
+  { let ch = false; for (const p of S.plantings) if (p.perennial === undefined && cropOf(p).per) { p.perennial = true; ch = true; } if (ch) save(); }
   render();
   requestAnimationFrame(() => { if (UI.tab === 'yard' && svg && svg.clientWidth !== lastW) drawMap(); });
 })();
