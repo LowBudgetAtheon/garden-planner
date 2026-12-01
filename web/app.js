@@ -79,6 +79,7 @@ function info(p) {
   return { c, v, label: v ? `${c.n} ‘${v}’` : c.n, short: v || c.n, color: c.c2 };
 }
 function myVarieties(k) { return [...new Set(S.seeds.filter(s => !s.custom && (s.crop === k || matchCrop(s.crop) === k) && s.variety && s.variety.toLowerCase() !== (CROP[k] ? CROP[k].n.toLowerCase() : '')).map(s => s.variety))]; }
+function uniqV(a) { const seen = new Set(); return a.filter(v => { const l = v.toLowerCase(); if (seen.has(l)) return false; seen.add(l); return true; }); }
 function rememberVariety(k, v) {
   if (!v || !CROP[k]) return; if (CROP[k].v.some(x => x.toLowerCase() === v.toLowerCase())) return;
   if (myVarieties(k).some(x => x.toLowerCase() === v.toLowerCase())) return;
@@ -370,7 +371,7 @@ function yearSelect(id) {
 function plantChip(r, extra = '') { return `<span class="pchip" style="--c:${r.color}"${extra}>${icon(r.c, 26)}${esc(r.label)}</span>`; }
 function yardView() {
   const st = sett();
-  return `<div class="wrap"><header class="top"><div><h1>${viewTitle()}</h1><p class="sub">${esc(UI.year)} plan · last frost ${fmt(md(UI.year, st.lastFrost))}</p></div>${yearSelect('yearY')}</header>
+  return `<div class="wrap"><header class="top"><div><h1>${viewTitle()}</h1><p class="sub">${esc(UI.year)} plan · zone ${esc(zone())} · last frost ${fmt(md(UI.year, st.lastFrost))}</p></div>${yearSelect('yearY')}</header>
   <div class="chips" role="tablist" aria-label="Map view">${[['back', 'Backyard'], ['front', 'Front yard'], ['all', 'Whole yard']].map(([k, l]) => `<button class="chip" role="tab" aria-selected="${UI.view === k}" data-act="view" data-v="${k}">${l}</button>`).join('')}<button class="chip" aria-pressed="${UI.sun}" data-act="sun">Sun &amp; shade</button></div>
   <div style="position:relative"><div class="mapbox" id="mapbox"><svg id="map" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Map of the yard"></svg></div>
   <div class="mapctl" style="top:10px"><button data-act="zin" aria-label="Zoom in">+</button><button data-act="zout" aria-label="Zoom out"${UI.zoom <= 1 ? ' disabled' : ''}>−</button></div>
@@ -452,7 +453,7 @@ function cropSub(c) {
 function customs() { return S.seeds.filter(s => s.custom).map(customCrop); }
 function filteredCrops(q, cat) {
   q = q.trim().toLowerCase(); let list = [...CROPS, ...customs()];
-  if (cat === 'Mine') list = list.filter(c => c.custom || myVarieties(c.k).length);
+  if (cat === 'Mine') list = list.filter(c => c.custom || myVarieties(c.k).length || seedsOf(c.k).length);
   else if (cat !== 'All') list = list.filter(c => c.cat === cat);
   if (q) list = list.filter(c => (c.n + ' ' + c.a + ' ' + c.v.join(' ') + ' ' + myVarieties(c.k).join(' ')).toLowerCase().includes(q));
   return list;
@@ -465,7 +466,7 @@ function cropRows(list, act) {
 }
 function catChips(cur, act) { return ['All', ...CAT_ORDER, 'Mine'].map(c => `<button class="chip" aria-pressed="${cur === c}" data-act="${act}" data-c="${esc(c)}">${c === 'Mine' ? 'My plants' : esc(c)}</button>`).join(''); }
 function plantsView() {
-  return `<div class="wrap"><header class="top"><div><h1>Plants</h1><p class="sub">${CROPS.length} plants · tap one for varieties and timing</p></div><button class="btn small green" data-act="newcrop">＋ Your own</button></header>
+  return `<div class="wrap"><header class="top"><div><h1>Plants</h1><p class="sub">${CROPS.length} plants · tap one for varieties and timing</p></div><div style="display:flex;gap:6px"><button class="btn small" data-act="impopen">Import</button><button class="btn small green" data-act="newcrop">＋ Your own</button></div></header>
   <div style="padding:4px 16px 0"><input class="input" id="psearch" type="search" placeholder="Search: tomato, garlic, ‘Sungold’…" value="${esc(UI.q)}" aria-label="Search plants"></div>
   <div class="chips">${catChips(UI.cat, 'cat')}</div><div id="plist">${cropRows(filteredCrops(UI.q, UI.cat), 'crop')}</div></div>`;
 }
@@ -475,10 +476,13 @@ function settingsView() {
   const st = sett(), Y = yard(), y = UI.year, t = themePref();
   return `<div class="wrap"><header class="top"><h1>Settings</h1></header><div style="display:flex;flex-direction:column;gap:12px;padding:0 16px">
   <section class="card"><h2 style="font-size:20px;margin-bottom:8px">Appearance</h2><div class="seg" role="radiogroup" aria-label="Theme" style="margin:0">${[['system', 'Match phone'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button role="radio" aria-checked="${t === k}" data-act="theme" data-v="${k}">${l}</button>`).join('')}</div></section>
+  <section class="card"><h2 style="font-size:20px">Hardiness zone</h2><p class="note" style="margin:2px 0 8px">Used for winter-hardiness notes on perennials, and to fill in typical frost dates.</p>
+  <div class="row" style="align-items:center"><select class="input" data-zone style="flex:0 0 110px">${Object.keys(ZONES).map(z => `<option${z === zone() ? ' selected' : ''}>${z}</option>`).join('')}</select>${(ZONES[zone()][0] !== st.lastFrost || ZONES[zone()][1] !== st.firstFrost) ? `<button class="btn small" data-act="zonedates" style="flex:1 1 auto">Use typical ${esc(zone())} dates (${fmt(md(y, ZONES[zone()][0]))} · ${fmt(md(y, ZONES[zone()][1]))})</button>` : '<span class="note">Frost dates match the zone’s typical dates.</span>'}</div></section>
   <section class="card"><h2 style="font-size:20px">Frost dates</h2><p class="note" style="margin:2px 0 8px">Every date in the planner counts from these. Only month and day are used.</p>
   <div class="row"><label class="field">Last spring frost<input type="date" data-s="lastFrost" value="${y}-${esc(st.lastFrost)}"></label><label class="field">First fall frost<input type="date" data-s="firstFrost" value="${y}-${esc(st.firstFrost)}"></label></div></section>
   <section class="card"><h2 style="font-size:20px;margin-bottom:8px">Yard</h2><div class="row"><label class="field">Width (ft)<input type="number" data-y="w" value="${r1(N(Y.w))}"></label><label class="field">Depth (ft)<input type="number" data-y="d" value="${r1(N(Y.d))}"></label></div>
   <div class="row" style="margin-top:8px"><label class="field">North arrow (°)<input type="number" data-y="north" value="${N(Y.north)}"></label><label class="field">Street<input data-y="street" value="${esc(Y.street || '')}"></label></div></section>
+  <section class="card"><h2 style="font-size:20px">Import a seed list</h2><p class="note" style="margin:2px 0 8px">From a CSV or Excel (.xlsx) file. You choose which column goes where.</p><button class="btn" data-act="impopen">Import seeds</button></section>
   <section class="card"><h2 style="font-size:20px">Backup &amp; moving phones</h2><p class="note" style="margin:2px 0 8px">Everything is saved on this phone. Save a backup now and then, or restore one on a new phone.</p>
   <div class="row">${APP ? '<button class="btn primary" data-act="savebk">Save backup file</button>' : ''}<button class="btn" data-act="copybk">Copy backup text</button></div><p class="note" id="bkNote"></p>
   <div class="row" style="margin-top:6px"><label class="btn" style="cursor:pointer">Restore from file<input type="file" id="rsFile" accept=".json,application/json,text/plain" hidden></label></div>
@@ -543,7 +547,7 @@ function plantOv(p) {
   const r = info(p), c = r.c, b = bedOf(p.bedId), kd = keyDates(p), Y = +UI.year;
   const sg = segs(p, Y), F0 = new Date(Y, 0, 1), days = (new Date(Y + 1, 0, 1) - F0) / 864e5, st = sett();
   const lf = (md(Y, st.lastFrost) - F0) / 864e5 / days * 100, ff = (md(Y, st.firstFrost) - F0) / 864e5 / days * 100;
-  const vars = [...myVarieties(c.k), ...c.v];
+  const vars = uniqV([...myVarieties(c.k), ...c.v]);
   let mini = '';
   if (b && isBed(b)) { const g = gridOf(b), lay = layoutOf(b.id, Y), a = acrossOf(b, lay), cells = cellsOf(b, lay, a); let n = 0, sq = '';
     for (let row = 0; row < a; row++) for (let pos = 0; pos < g.L; pos++) { const on = cells[keyOf(g, a, pos, row)] === p.id; if (on) n++; sq += `<span style="border-radius:3px;background:${on ? c.c2 : 'var(--sq)'}"></span>`; }
@@ -559,6 +563,7 @@ function plantOv(p) {
   <div class="legend" style="margin-top:8px"><span><i style="background:var(--lilac)"></i>Indoors</span><span><i style="background:var(--leaf)"></i>Growing</span><span><i style="background:var(--gold)"></i>Picking</span></div>
   ${kd.length ? `<ul class="dates">${kd.map(([d, t]) => `<li><b>${fmt(d)}</b><span>${esc(t)}</span></li>`).join('')}</ul>` : ''}
   ${p.perennial || c.per ? '' : `<div class="row" style="align-items:center;margin-top:8px"><span style="flex:0 0 auto;font-weight:800">Move dates</span><button class="btn small" data-act="shift" data-d="-7">1 week earlier</button><button class="btn small" data-act="shift" data-d="7">1 week later</button></div>${N(p.shift) ? `<p class="note">Shifted ${Math.abs(N(p.shift) / 7)} week${Math.abs(N(p.shift)) === 7 ? '' : 's'} ${N(p.shift) < 0 ? 'earlier' : 'later'} than usual.</p>` : ''}`}</section>
+  ${hardyNote(c) ? `<p class="idea-l" style="margin:12px 16px 0">${esc(hardyNote(c))}</p>` : ''}
   ${mini}
   <section class="card" style="margin:12px 16px 0"><label class="field">Notes<textarea class="input" data-pf="notes" style="min-height:60px">${esc(p.notes || '')}</textarea></label><label class="field" style="margin-top:8px">How many plants (optional)<input type="number" min="1" data-pf="qty" value="${esc(p.qty || '')}"></label></section>
   <div class="actions" style="padding:12px 16px"><button class="btn danger" data-act="delplant">${UI.confirm === 'delplant' ? 'Tap again to remove' : 'Remove from ' + esc(b ? b.name : 'plan')}</button></div></div></div>`;
@@ -572,10 +577,11 @@ function cropOv(k) {
   else { if (c.i != null) dates.push([fmt(addD(L, c.i * 7)), 'Start seeds indoors']); if (c.t != null) dates.push([fmt(addD(L, c.t * 7)), 'Plant out']); if (c.s != null) dates.push([fmt(addD(L, c.s * 7)), 'Sow outside']); if (c.sf != null) dates.push([fmt(addD(F, c.sf * 7)), 'Plant in fall']); dates.push(['', `About ${c.d} days to first harvest`]); }
   return `<div class="ov" role="dialog" aria-label="${esc(c.n)}"><div class="wrap"><div class="ovhead">${backBtn('Back to plants')}<span class="mute" style="font-weight:700">${esc(c.cat)}</span></div>
   <div style="display:flex;align-items:center;gap:14px;padding:0 18px 12px"><div class="ico" style="width:100px;height:100px;border-radius:24px;background:${tint(c.c2, 28)}">${icon(c, 88)}</div><div><h1 style="font-size:32px">${esc(c.n)}</h1><span class="pchip" style="--c:${c.c2};padding:3px 10px;margin-top:6px">${esc(FAMILY[c.f] || 'Plant')}</span></div></div>
-  <section class="card" style="margin:0 16px"><h2 style="font-size:19px">${esc(UI.year)} timing</h2><ul class="dates">${dates.map(([d, t]) => `<li><b>${d}</b><span>${esc(t)}</span></li>`).join('')}</ul><p class="note" style="margin:8px 0 0">${perText(c)} · ${c.sp >= 36 ? Math.round(c.sp / 12) + ' ft' : c.sp + ' in'} apart. Follow the seed packet when it differs.</p></section>
+  <section class="card" style="margin:0 16px"><h2 style="font-size:19px">${esc(UI.year)} timing</h2><ul class="dates">${dates.map(([d, t]) => `<li><b>${d}</b><span>${esc(t)}</span></li>`).join('')}</ul><p class="note" style="margin:8px 0 0">${perText(c)} · ${c.sp >= 36 ? Math.round(c.sp / 12) + ' ft' : c.sp + ' in'} apart. Follow the seed packet when it differs.</p>${hardyNote(c) ? `<p class="idea-l" style="margin-top:8px">${esc(hardyNote(c))}</p>` : ''}</section>
+  ${seedsOf(c.k).length ? `<section class="card" style="margin:12px 16px 0"><h2 style="font-size:19px;margin-bottom:6px">Your seeds</h2>${seedsOf(c.k).map(sd => `<div class="impprev"><div style="flex:1;min-width:0"><b>${esc(sd.variety || 'No variety listed')}</b><span class="note" style="display:block">${esc(seedLine(sd) || 'No details')}</span></div><button class="btn small" data-act="delseed" data-id="${esc(sd.id)}" aria-label="Remove ${esc(sd.variety || 'this seed')}">${UI.confirm === 'delseed:' + sd.id ? 'Remove?' : '✕'}</button></div>`).join('')}</section>` : ''}
   <section class="card" style="margin:12px 16px 0"><h2 style="font-size:19px;margin-bottom:8px">Varieties</h2>
   ${mine.length ? `<p class="note" style="margin:0 0 6px;font-weight:700">Yours</p><div class="vwrap" style="margin-bottom:10px">${mine.map(v => `<button class="vchip" aria-pressed="${chosen === v}" data-act="cropvar" data-v="${esc(v)}">${esc(v)}</button>`).join('')}</div>` : ''}
-  ${c.v.length ? `<p class="note" style="margin:0 0 6px;font-weight:700">Popular</p><div class="vwrap">${c.v.map(v => `<button class="vchip" aria-pressed="${chosen === v}" data-act="cropvar" data-v="${esc(v)}">${esc(v)}</button>`).join('')}</div>` : ''}
+  ${c.v.filter(v => !mine.some(m => m.toLowerCase() === v.toLowerCase())).length ? `<p class="note" style="margin:0 0 6px;font-weight:700">Popular</p><div class="vwrap">${c.v.filter(v => !mine.some(m => m.toLowerCase() === v.toLowerCase())).map(v => `<button class="vchip" aria-pressed="${chosen === v}" data-act="cropvar" data-v="${esc(v)}">${esc(v)}</button>`).join('')}</div>` : ''}
   <div class="row" style="margin-top:10px"><input class="input" id="cvIn" placeholder="Add your own variety" style="flex:3 1 160px"><button class="btn green" data-act="addvar" style="flex:1 1 80px">Add</button></div></section>
   <div class="actions" style="padding:12px 16px"><button class="btn primary" data-act="plantin">Plant ${chosen ? '‘' + esc(chosen) + '’' : 'it'} in a bed…</button></div>
   ${c.custom ? `<div class="actions" style="padding:0 16px"><button class="btn danger" data-act="delcrop">${UI.confirm === 'delcrop' ? 'Tap again to delete this plant' : 'Delete this plant'}</button></div>` : ''}</div></div>`;
@@ -592,7 +598,7 @@ function addMenuBS() {
 function pickerBS() {
   const P = UI.pick;
   if (P.step === 'var') {
-    const c = cropByKey(P.k), vars = [...myVarieties(c.k), ...c.v], b = bedOf(P.bedId);
+    const c = cropByKey(P.k), vars = uniqV([...myVarieties(c.k), ...c.v]), b = bedOf(P.bedId);
     return bsWrap(`<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px"><button class="back" data-act="pickback" aria-label="Back to plant list"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>${icon(c, 44)}<div><h2 style="font-size:22px">${esc(c.n)}</h2><p class="sub">Which variety? You can change it later.</p></div></div>
     <div class="vwrap">${['', ...vars].map(v => `<button class="vchip" aria-pressed="${(P.v || '') === v}" data-act="pickvar" data-v="${esc(v)}">${v ? esc(v) : 'Not specific'}</button>`).join('')}</div>
     <input class="input" id="pvIn" placeholder="Or type a variety" value="${esc(P.custom || '')}" style="margin-top:10px">
@@ -826,6 +832,173 @@ function gardenIdeasHTML() {
   return `<section class="ideas"><h3>Round out the garden</h3>${I.map(i => `<div class="idea"><h4>${esc(i.t)}</h4><p>${esc(i.d)}</p>${i.ks ? ideaChips(i.ks) : ''}</div>`).join('')}<p class="note">Tap a plant to see where it would fit best.</p></section>`;
 }
 
+
+/* ---------------- zone ---------------- */
+const ZONES = { '5a': ['05-15', '09-30'], '5b': ['05-10', '10-05'], '6a': ['05-01', '10-15'], '6b': ['04-25', '10-20'], '7a': ['04-15', '10-30'], '7b': ['04-08', '11-05'],
+  '8a': ['03-28', '11-15'], '8b': ['03-20', '11-22'], '9a': ['02-28', '12-01'], '9b': ['02-15', '12-10'] };
+const zone = () => sett().zone || '7b';
+const zoneN = z => parseInt(z, 10) + (/b$/.test(z) ? .5 : 0);
+const HARDY = { fig: 8, rosemary: 8, lemongrass: 10, ginger: 8, stevia: 9, yacon: 9, lavender: 5, sage: 5, thyme: 5, oregano: 5, tarragon: 4, mint: 4, lemonbalm: 4, chives: 3,
+  catnip: 4, sorrel: 4, horseradish: 3, sunchoke: 3, strawberry: 4, raspberry: 4, blackberry: 5, blueberry: 4, grape: 5, apple: 4, pear: 4, peach: 5, cherry: 5, plum: 4, rhubarb: 3, asparagus: 3 };
+function hardyNote(c) {
+  const H = HARDY[c.k]; if (!H || zoneN(zone()) >= H) return '';
+  return c.per ? `${nm(c)} is only reliably hardy to zone ${H}. In zone ${zone()}, mulch it deeply or wrap it for winter${c.k === 'fig' ? ', or pick a cold-hardy variety like Chicago Hardy' : ''}. In a pot, move it into a garage or shed once it goes dormant.`
+    : `${nm(c)} is a perennial in warmer places. In zone ${zone()}, grow it as an annual or bring it indoors for winter.`;
+}
+
+/* ---------------- seed list import (CSV / Excel) ---------------- */
+const IMPF = [['', 'Skip this column'], ['crop', 'Plant'], ['variety', 'Variety'], ['dtm', 'Days to harvest'], ['sp', 'Spacing (inches)'], ['indoor', 'Weeks indoors before frost'],
+  ['out', 'Plant out (wks after frost)'], ['source', 'Source / company'], ['year', 'Year'], ['qty', 'Amount'], ['notes', 'Notes']];
+const IMPG = [['crop', /^(crop|plant|type|vegetable|veg|kind|species|common|category|family)\b|plant\s*(type|name)/], ['variety', /(variet|cultivar|strain|^name$|seed\s*name)/],
+  ['dtm', /(days|dtm|matur|to\s*harvest)/], ['sp', /(spac|apart|distance)/], ['indoor', /(indoor|inside|start\s*seed|weeks\s*before)/], ['out', /(transplant|plant\s*out|outdoor|direct\s*sow|weeks\s*after)/],
+  ['source', /(source|company|seller|vendor|brand|supplier|from|store)/], ['year', /(year|packed|bought|purchas|^date|pack\s*date)/], ['qty', /(qty|quantit|amount|count|packet|how\s*many|#)/],
+  ['notes', /(note|comment|descr|colou?r|size|taste|flavou?r|height|sun|habit|use|type)/]];
+function guessField(h, used) { h = String(h || '').toLowerCase().trim(); if (!h) return ''; for (const [f, re] of IMPG) if (re.test(h) && (f === 'notes' || !used.has(f))) return f; return ''; }
+function parseCSV(t) {
+  t = t.replace(/^﻿/, ''); const first = t.split(/\r?\n/)[0] || '';
+  const del = [',', ';', '\t'].map(d => [d, first.split(d).length]).sort((a, b) => b[1] - a[1])[0][0];
+  const rows = []; let row = [], cur = '', q = false;
+  for (let i = 0; i < t.length; i++) { const ch = t[i];
+    if (q) { if (ch === '"') { if (t[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
+    else if (ch === '"') q = true; else if (ch === del) { row.push(cur); cur = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && t[i + 1] === '\n') i++; row.push(cur); rows.push(row); row = []; cur = ''; }
+    else cur += ch; }
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  return rows;
+}
+async function unzip(buf) {
+  const dv = new DataView(buf), u8 = new Uint8Array(buf); let e = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 70000); i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  if (e < 0) throw new Error('zip');
+  const n = dv.getUint16(e + 10, true), files = {}; let p = dv.getUint32(e + 16, true);
+  for (let i = 0; i < n && dv.getUint32(p, true) === 0x02014b50; i++) {
+    const nl = dv.getUint16(p + 28, true), el = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true);
+    files[new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nl))] = { m: dv.getUint16(p + 10, true), cs: dv.getUint32(p + 20, true), lo: dv.getUint32(p + 42, true) };
+    p += 46 + nl + el + cl; }
+  return async name => { const f = files[name.replace(/^\//, '')]; if (!f) return null;
+    const st = f.lo + 30 + dv.getUint16(f.lo + 26, true) + dv.getUint16(f.lo + 28, true), data = u8.subarray(st, st + f.cs);
+    if (f.m === 0) return new TextDecoder().decode(data);
+    return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text(); };
+}
+const xml = t => new DOMParser().parseFromString(t, 'application/xml');
+const tags = (el, n) => [...el.getElementsByTagNameNS('*', n)];
+function colIdx(ref) { let n = 0; for (const ch of ref.replace(/\d+/g, '').toUpperCase()) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; }
+async function readXlsx(buf) {
+  const get = await unzip(buf), wb = await get('xl/workbook.xml'); if (!wb) throw new Error('xlsx');
+  const rels = {}; const rx = await get('xl/_rels/workbook.xml.rels');
+  if (rx) for (const r of tags(xml(rx), 'Relationship')) rels[r.getAttribute('Id')] = r.getAttribute('Target');
+  const ssx = await get('xl/sharedStrings.xml'), ss = ssx ? tags(xml(ssx), 'si').map(si => tags(si, 't').filter(t => t.parentNode.localName !== 'rPh').map(t => t.textContent).join('')) : [];
+  const out = [];
+  for (const sh of tags(xml(wb), 'sheet')) {
+    const rid = sh.getAttribute('r:id') || [...sh.attributes].find(a => a.localName === 'id')?.value; let tgt = rels[rid]; if (!tgt) continue;
+    tgt = tgt.startsWith('/') ? tgt.slice(1) : 'xl/' + tgt.replace(/^\.\//, '');
+    const sx = await get(tgt); if (!sx) continue;
+    const rows = [];
+    for (const r of tags(xml(sx), 'row')) { const row = []; let k = 0;
+      for (const c of tags(r, 'c')) { const ref = c.getAttribute('r'); if (ref) k = colIdx(ref); const t = c.getAttribute('t'), v = tags(c, 'v')[0];
+        let val = t === 's' ? (ss[+(v && v.textContent)] ?? '') : t === 'inlineStr' ? tags(c, 't').map(x => x.textContent).join('') : t === 'b' ? (v && v.textContent === '1' ? 'TRUE' : 'FALSE') : (v ? v.textContent : '');
+        row[k++] = val; }
+      rows.push([...row].map(x => x ?? '')); }
+    out.push({ name: sh.getAttribute('name') || 'Sheet', rows });
+  }
+  return out;
+}
+async function readImportFile(file) {
+  const buf = await file.arrayBuffer(), u8 = new Uint8Array(buf.slice(0, 8));
+  if (u8[0] === 0xD0 && u8[1] === 0xCF) throw new Error('This is an older Excel (.xls) file. In Excel or Google Sheets, save it as .xlsx or CSV and try again.');
+  if (u8[0] === 0x50 && u8[1] === 0x4B) { try { return await readXlsx(buf); } catch (e) { throw new Error('Couldn’t read that file. Save it from Excel or Google Sheets as .xlsx or CSV.'); } }
+  return [{ name: file.name.replace(/\.[^.]+$/, ''), rows: parseCSV(new TextDecoder().decode(buf)) }];
+}
+const clean = rows => rows.map(r => r.map(x => String(x ?? '').trim())).filter(r => r.some(Boolean));
+function findCrop(t) {
+  const s = String(t || '').toLowerCase().trim().replace(/\s+/g, ' '); if (!s) return null; if (CROP[s]) return { k: s, a: s, exact: 1 };
+  const forms = [s, s.replace(/(es|s)$/, ''), s.replace(/s$/, '')]; if (s.includes(',')) { const [x, y] = s.split(/\s*,\s*/); forms.push(`${y} ${x}`, `${y} ${x}`.replace(/s$/, '')); }
+  for (const f of forms) for (const [a, k] of ALIAS) if (f === a || f === a.replace(/s$/, '')) return { k, a, exact: 1 };
+  for (const [a, k] of ALIAS) if (a.length > 2 && new RegExp('(^|[^a-z])' + a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + 's?($|[^a-z])').test(s)) return { k, a };
+  return null;
+}
+function num(s, ft) {
+  const t = String(s || '').toLowerCase(), m = t.match(/(\d+(?:\.\d+)?)(?:\s*(?:-|–|to)\s*(\d+(?:\.\d+)?))?/); if (!m) return '';
+  let v = m[2] ? (+m[1] + +m[2]) / 2 : +m[1]; if (ft && /(ft|feet|foot|')/.test(t) && !/in/.test(t)) v *= 12; return Math.round(v);
+}
+function yearOf(s) { const t = String(s || ''); const m = t.match(/(19|20)\d\d/); if (m) return m[0]; const n = +t; if (n > 20000 && n < 80000) return String(new Date(Date.UTC(1899, 11, 30) + n * 864e5).getUTCFullYear()); return t; }
+const seedKey = s => CROP[s.crop] ? s.crop : (matchCrop(s.crop) || matchCrop(s.cropName));
+function impSheet() { const I = UI.imp; return I && I.sheets ? I.sheets[I.si] : null; }
+function impBody() { const I = UI.imp, sh = impSheet(); if (!sh) return { head: [], body: [] }; const r = clean(sh.rows); return I.head ? { head: r[0] || [], body: r.slice(1) } : { head: [], body: r }; }
+function impSetMap() { const I = UI.imp, { head, body } = impBody(), n = Math.max(head.length, ...body.slice(0, 50).map(r => r.length), 0), used = new Set(); I.map = [];
+  for (let i = 0; i < n; i++) { const f = I.head ? guessField(head[i], used) : ''; used.add(f); I.map.push(f); }
+  if (!I.map.includes('crop') && !I.map.includes('variety') && n) I.map[0] = 'crop';
+  I.fix = {}; }
+function impRows() {
+  const I = UI.imp, { head, body } = impBody(), out = [];
+  for (const r of body) {
+    const o = { notes: [] };
+    I.map.forEach((f, i) => { const v = (r[i] || '').trim(); if (!f || !v) return; if (f === 'notes') o.notes.push(I.map.filter(x => x === 'notes').length > 1 && head[i] ? `${head[i]}: ${v}` : v); else if (o[f]) o[f] += ' ' + v; else o[f] = v; });
+    if (!o.crop && !o.variety) continue;
+    let k = null, label = o.crop || o.variety, variety = o.variety || '';
+    const fc = findCrop(o.crop); let guess = '';
+    if (fc) { if (fc.exact) k = fc.k; else guess = fc.k; }
+    if (!k && !o.crop) { const fv = findCrop(o.variety); if (fv) { k = fv.k; variety = o.variety.replace(new RegExp(fv.a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + 's?', 'i'), '').replace(/^[\s,:\-–()]+|[\s,:\-–()]+$/g, '').replace(/\(\s*\)/g, '').trim(); } }
+    if (!k && o.crop && o.variety) { const fv = findCrop(o.variety); if (fv) k = fv.k; }
+    const fx = k ? null : (I.fix[label.toLowerCase()] || guess || null);
+    if (fx && fx !== 'own' && fx !== 'skip') k = fx;
+    out.push({ guess: !!guess && !k ? '' : guess, k, label, variety: variety === label && !k ? '' : variety, fix: k ? 'crop' : (fx || 'own'), dtm: num(o.dtm), sp: num(o.sp, true), indoor: num(o.indoor), out: num(o.out),
+      source: o.source || '', year: o.year ? yearOf(o.year) : '', qty: o.qty || '', notes: o.notes.join(' · ') });
+  }
+  return out;
+}
+function runImport() {
+  const rows = impRows(); let added = 0, updated = 0, own = 0, skipped = 0; const ownMade = {};
+  for (const r of rows) {
+    if (r.fix === 'skip') { skipped++; continue; }
+    const extra = { dtm: r.dtm, sp: r.sp, indoor: r.indoor, out: r.out, source: r.source, year: r.year, qty: r.qty, notes: r.notes };
+    if (!r.k) {
+      const key = r.label.toLowerCase(); let s = ownMade[key] || S.seeds.find(x => x.custom && (x.cropName || '').toLowerCase() === key);
+      if (!s) { s = { id: rid(), custom: true, cropName: r.label, variety: r.label, cat: 'Other', like: '', per: false, notes: '' }; S.seeds.push(s); own++; }
+      ownMade[key] = s;
+      for (const f of ['dtm', 'sp', 'source', 'year']) if (r[f] !== '' && !has(s[f]) && !s[f]) s[f] = r[f];
+      const bits = [r.variety && r.variety !== r.label ? r.variety : '', r.notes].filter(Boolean).join(' · '); if (bits && !(s.notes || '').includes(bits)) s.notes = [s.notes, bits].filter(Boolean).join('\n');
+      continue;
+    }
+    const v = (r.variety || '').trim(), ex = S.seeds.find(s => !s.custom && seedKey(s) === r.k && (s.variety || '').toLowerCase() === v.toLowerCase());
+    if (ex) { let ch = false; for (const f in extra) if (extra[f] !== '' && (ex[f] === undefined || ex[f] === '')) { ex[f] = extra[f]; ch = true; } if (ch) updated++; else skipped++; }
+    else { S.seeds.push({ id: rid(), crop: r.k, cropName: CROP[r.k].n, variety: v, ...extra }); added++; }
+  }
+  return { added, updated, own, skipped };
+}
+function importOv() {
+  const I = UI.imp || {}, sh = impSheet();
+  let h = `<div class="ov" role="dialog" aria-label="Import seed list"><div class="wrap"><div class="ovhead">${backBtn('Back')}<div style="flex:1;min-width:0"><h1>Import seeds</h1><p class="sub">${esc(I.name || 'CSV or Excel file')}</p></div></div><div style="display:flex;flex-direction:column;gap:12px;padding:0 16px 24px">`;
+  if (I.done) { const d = I.done;
+    return h + `<section class="card"><h2 style="font-size:21px">Imported</h2><ul class="dates"><li><b>${d.added}</b><span>new varieties added</span></li><li><b>${d.updated}</b><span>existing ones filled in</span></li>${d.own ? `<li><b>${d.own}</b><span>added as your own plants</span></li>` : ''}${d.skipped ? `<li><b>${d.skipped}</b><span>skipped (already there or chosen to skip)</span></li>` : ''}</ul></section>
+    <button class="btn primary" data-act="impmine">See my plants</button><button class="btn" data-act="impagain">Import another sheet</button></div></div></div>`; }
+  h += `<section class="card"><p style="margin:0 0 10px;font-size:16px">Pick a CSV or Excel (.xlsx) file of your seeds. Next you’ll choose which column is the plant, which is the variety, and so on.</p><label class="btn${sh ? '' : ' primary'}" style="cursor:pointer;width:100%">${sh ? 'Choose a different file' : 'Choose file'}<input type="file" id="impFile" accept=".csv,.tsv,.txt,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label>${I.err ? `<p class="idea-l bad" style="margin-top:8px">${esc(I.err)}</p>` : ''}</section>`;
+  if (!sh) return h + '</div></div></div>';
+  const { head, body } = impBody();
+  if (I.sheets.length > 1) h += `<section class="card"><h2 style="font-size:19px;margin-bottom:8px">Which sheet?</h2><div class="vwrap">${I.sheets.map((s, i) => `<button class="vchip" aria-pressed="${i === I.si}" data-act="impsheet" data-i="${i}">${esc(s.name)} <span class="note">· ${clean(s.rows).length} rows</span></button>`).join('')}</div></section>`;
+  h += `<section class="card"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><h2 style="font-size:19px">Columns</h2><span class="note">${body.length} rows</span></div>
+  <label style="display:flex;align-items:center;gap:10px;min-height:44px"><input type="checkbox" id="impHead"${I.head ? ' checked' : ''} style="width:22px;height:22px"> First row is column headings</label>
+  ${I.map.map((f, i) => { const sample = body.map(r => r[i]).find(Boolean) || ''; return `<div class="impcol"><div style="min-width:0"><b>${esc(I.head && head[i] ? head[i] : 'Column ' + String.fromCharCode(65 + (i % 26)))}</b><span class="note">${esc(sample.slice(0, 40)) || '(empty)'}</span></div><select data-imp-col="${i}" aria-label="Use column for">${IMPF.map(([k, l]) => `<option value="${k}"${f === k ? ' selected' : ''}>${l}</option>`).join('')}</select></div>`; }).join('')}</section>`;
+  if (!I.map.includes('crop') && !I.map.includes('variety')) return h + `<p class="idea-l bad">Set one column to Plant or Variety.</p></div></div></div>`;
+  const rows = impRows(), unk = {}; rows.filter(r => r.guess || (!r.k && !CROP[(I.fix[r.label.toLowerCase()] || '')])).forEach(r => unk[r.label] = { n: ((unk[r.label] || {}).n || 0) + 1, g: r.guess });
+  const unkList = Object.entries(unk);
+  if (unkList.length) h += `<section class="card"><h2 style="font-size:19px">Check these plants</h2><p class="note" style="margin:2px 0 8px">I wasn’t sure about these. Match each one to a plant, add it as your own, or skip it. My best guess is already picked where I had one.</p>
+    ${unkList.map(([l, { n, g }]) => { const v = I.fix[l.toLowerCase()] || g || 'own'; return `<div class="impcol"><div style="min-width:0"><b>${esc(l)}</b><span class="note">${n} row${n > 1 ? 's' : ''}</span></div><select data-imp-fix="${esc(l.toLowerCase())}" aria-label="What is ${esc(l)}"><option value="own"${v === 'own' ? ' selected' : ''}>Add as my own plant</option><option value="skip"${v === 'skip' ? ' selected' : ''}>Skip</option><optgroup label="It’s a kind of…">${CROPS.map(c => `<option value="${c.k}"${v === c.k ? ' selected' : ''}>${esc(c.n)}</option>`).join('')}</optgroup></select></div>`; }).join('')}</section>`;
+  const go = rows.filter(r => r.fix !== 'skip'), desc = r => [r.dtm && r.dtm + ' days', r.sp && r.sp + ' in apart', r.indoor && 'start ' + r.indoor + ' wk before', r.source, r.year, r.qty, r.notes].filter(Boolean).join(' · ');
+  h += `<section class="card"><h2 style="font-size:19px;margin-bottom:6px">Preview</h2>${go.slice(0, 8).map(r => `<div class="impprev">${r.k ? icon(CROP[r.k], 30) : '<span style="width:30px"></span>'}<div style="min-width:0"><b>${esc(r.k ? CROP[r.k].n : r.label)}${r.variety ? ` ‘${esc(r.variety)}’` : ''}</b>${r.k ? '' : ' <span class="note">(your own plant)</span>'}<span class="note" style="display:block">${esc(desc(r))}</span></div></div>`).join('')}${go.length > 8 ? `<p class="note">…and ${go.length - 8} more</p>` : ''}</section>
+  <button class="btn primary" data-act="impgo"${go.length ? '' : ' disabled'}>Import ${go.length} row${go.length === 1 ? '' : 's'}</button><p class="note" style="text-align:center">Varieties you already have are filled in, not doubled.</p>`;
+  return h + '</div></div></div>';
+}
+async function onImpFile(f) {
+  UI.imp = { name: f.name, head: true, si: 0, map: [], fix: {} };
+  try { const sheets = (await readImportFile(f)).filter(s => clean(s.rows).length); if (!sheets.length) throw new Error('That file looks empty.'); UI.imp.sheets = sheets; impSetMap(); }
+  catch (e) { UI.imp.err = e.message && e.message.length > 12 ? e.message : 'Couldn’t read that file.'; }
+  renderOv();
+}
+function seedsOf(k) { return S.seeds.filter(s => !s.custom && seedKey(s) === k); }
+function seedLine(s) { return [has(s.dtm) && s.dtm + ' days', has(s.sp) && s.sp + ' in apart', has(s.indoor) && 'start ' + s.indoor + ' wk early', s.source, s.year, s.qty, s.notes].filter(Boolean).join(' · '); }
+function linkSeed(p) { const c = cropByKey(p.crop); if (!c || !p.crop) return; const v = (p.variety || '').toLowerCase(); const s = v && S.seeds.find(x => !x.custom && seedKey(x) === p.crop && (x.variety || '').toLowerCase() === v); if (s) p.seedId = s.id; else if (p.seedId && !S.seeds.find(x => x.id === p.seedId && x.custom)) delete p.seedId; }
+
 /* ---------------- render ---------------- */
 function render() {
   const app = $('#app');
@@ -843,6 +1016,7 @@ function renderOv() {
   else if (o.t === 'size') { const b = bedOf(o.id); h = b ? sizeOv(b) : ''; }
   else if (o.t === 'plant') { const p = plOf(o.id); h = p ? plantOv(p) : ''; }
   else if (o.t === 'crop') h = cropOv(o.k);
+  else if (o.t === 'import') h = importOv();
   if (!h) { UI.ov = null; el.innerHTML = ''; return; }
   const same = el.dataset.key === o.t + ':' + (o.id || o.k);
   el.innerHTML = h; el.dataset.key = o.t + ':' + (o.id || o.k); document.body.style.overflow = 'hidden';
@@ -875,7 +1049,7 @@ function newPlanting(bedId, crop, variety) {
   if (crop.startsWith('my:')) p.seedId = crop.slice(3);
   if (c.per) p.perennial = true;
   if (variety) rememberVariety(crop, variety);
-  S.plantings.push(p); return p;
+  linkSeed(p); S.plantings.push(p); return p;
 }
 function paint(k, val) {
   const b = bedOf(UI.ov.id), L = ensureLayout(b), g = gridOf(b), a = acrossOf(b, L);
@@ -960,8 +1134,8 @@ document.addEventListener('click', e => {
     case 'preset': { const b = bedOf(UI.ov.id), tall = N(b.h) >= N(b.w); applyTo('bed', b.id, it => { it.w = tall ? +d.w : +d.l; it.h = tall ? +d.l : +d.w; }); commit(); break; }
     case 'roundtog': applyTo('bed', UI.ov.id, it => { it.round = !it.round; }); commit(); break;
     case 'turn': applyTo('bed', UI.ov.id, it => { const cx = N(it.x) + N(it.w) / 2, cy = N(it.y) + N(it.h) / 2; [it.w, it.h] = [it.h, it.w]; it.x = cx - N(it.w) / 2; it.y = cy - N(it.h) / 2; }); commit(); break;
-    case 'setvar': { const p = plOf(UI.ov.id); p.variety = d.v; commit(); break; }
-    case 'savevar': { const p = plOf(UI.ov.id), v = ($('#varIn').value || '').trim(); if (!v) break; p.variety = v; const c = cropOf(p); if (c.k) rememberVariety(c.k, v); commit(); break; }
+    case 'setvar': { const p = plOf(UI.ov.id); p.variety = d.v; linkSeed(p); commit(); break; }
+    case 'savevar': { const p = plOf(UI.ov.id), v = ($('#varIn').value || '').trim(); if (!v) break; p.variety = v; const c = cropOf(p); if (c.k) rememberVariety(c.k, v); linkSeed(p); commit(); break; }
     case 'shift': { const p = plOf(UI.ov.id); p.shift = N(p.shift) + (+d.d); commit(); break; }
     case 'delplant': { if (UI.confirm !== 'delplant') { UI.confirm = 'delplant'; renderOv(); break; } UI.confirm = null; const id = UI.ov.id; S.plantings = S.plantings.filter(p => p.id !== id); S.layouts.forEach(l => { const clean = o => { for (const k in o) if (o[k] === id) delete o[k]; }; clean(l.cells || {}); if (l.alt) for (const a in l.alt) clean(l.alt[a]); }); window.gpBack(); save(); break; }
     case 'crop': UI.ov = { t: 'crop', k: d.k }; UI.cropVar = null; UI.confirm = null; render(); break;
@@ -980,6 +1154,13 @@ document.addEventListener('click', e => {
       if (UI.pick && UI.pick.bedId) { UI.pick.k = 'my:' + s.id; UI.pick.step = 'var'; UI.pick.v = ''; UI.bs = 'pick'; }
       else { UI.bs = null; UI.ov = { t: 'crop', k: 'my:' + s.id }; }
       commit(); break; }
+    case 'impopen': UI.imp = null; UI.ov = { t: 'import', k: 'import' }; UI.bs = null; render(); break;
+    case 'impsheet': UI.imp.si = +d.i; impSetMap(); renderOv(); break;
+    case 'impgo': UI.imp.done = runImport(); commit(); break;
+    case 'impmine': UI.ov = null; UI.imp = null; UI.tab = 'plants'; UI.cat = 'Mine'; UI.q = ''; render(); break;
+    case 'impagain': UI.imp.done = null; renderOv(); break;
+    case 'delseed': { if (UI.confirm !== 'delseed:' + d.id) { UI.confirm = 'delseed:' + d.id; renderOv(); break; } UI.confirm = null; S.seeds = S.seeds.filter(x => x.id !== d.id); S.plantings.forEach(p => { if (p.seedId === d.id) delete p.seedId; }); commit(); break; }
+    case 'zonedates': { const z = ZONES[zone()]; S.settings = { ...sett(), lastFrost: z[0], firstFrost: z[1] }; commit(); break; }
     case 'theme': try { localStorage.setItem(TKEY, d.v); } catch (x) {} applyTheme(); render(); break;
     case 'savebk': { const dt = new Date(); GP.saveFile(`garden-backup-${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}.json`, backupText()); break; }
     case 'copybk': copyText(backupText()).then(() => { $('#bkNote').textContent = 'Copied. Paste it somewhere safe.'; }, () => { $('#bkNote').textContent = 'Copy didn’t work on this device.'; }); break;
@@ -989,6 +1170,11 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const el = e.target, sel = UI.sel && findItem(UI.sel.t, UI.sel.id);
   if (el.dataset.actChange === 'year') { UI.year = +el.value; UI.confirm = null; render(); return; }
+  if (el.id === 'impFile') { const f = el.files[0]; if (f) onImpFile(f); return; }
+  if (el.id === 'impHead') { UI.imp.head = el.checked; impSetMap(); renderOv(); return; }
+  if (el.dataset.impCol != null) { UI.imp.map[+el.dataset.impCol] = el.value; renderOv(); return; }
+  if (el.dataset.impFix != null) { UI.imp.fix[el.dataset.impFix] = el.value; renderOv(); return; }
+  if (el.hasAttribute('data-zone')) { const z = el.value; S.settings = { ...sett(), zone: z, lastFrost: ZONES[z][0], firstFrost: ZONES[z][1] }; commit(); return; }
   if (el.id === 'rsFile') { const f = el.files[0]; if (f) f.text().then(tryRestore); return; }
   if (el.dataset.f && sel && UI.sel.t === 'bed') {
     const f = el.dataset.f;
