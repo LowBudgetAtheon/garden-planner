@@ -51,7 +51,7 @@ jobs:
         run: |
           W="$GITHUB_WORKSPACE/android/app/src/main/assets/www"
           rm -rf "$W" && mkdir -p "$W/fonts"
-          cp web/*.html web/*.css web/*.json "$W/"
+          cp web/*.html web/*.css web/*.js web/*.json "$W/"
           cd "$RUNNER_TEMP"
           npm pack @fontsource/alegreya-sans@5 --silent
           mkdir as && tar xzf fontsource-alegreya-sans-*.tgz -C as
