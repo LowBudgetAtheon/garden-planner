@@ -79,7 +79,7 @@ function info(p) {
   if (!v && seed && !seed.custom && seed.variety && seed.variety.toLowerCase() !== c.n.toLowerCase() && seed.variety.toLowerCase() !== String(seed.crop).toLowerCase()) v = seed.variety;
   return { c, v, label: v ? `${c.n} ‘${v}’` : c.n, short: v || c.n, color: c.c2 };
 }
-function myVarieties(k) { return [...new Set(S.seeds.filter(s => !s.custom && (s.crop === k || matchCrop(s.crop) === k) && s.variety && s.variety.toLowerCase() !== (CROP[k] ? CROP[k].n.toLowerCase() : '')).map(s => s.variety))]; }
+function myVarieties(k) { return [...new Set(S.seeds.filter(s => !s.custom && (s.crop === k || matchCrop(s.crop) === k) && s.variety && s.variety.toLowerCase() !== (CROP[k] ? CROP[k].n.toLowerCase() : '')).sort(byHeat).map(s => s.variety))]; }
 function uniqV(a) { const seen = new Set(); return a.filter(v => { const l = v.toLowerCase(); if (seen.has(l)) return false; seen.add(l); return true; }); }
 function rememberVariety(k, v) {
   if (!v || !CROP[k]) return; if (CROP[k].v.some(x => x.toLowerCase() === v.toLowerCase())) return;
@@ -555,7 +555,7 @@ function plantOv(p) {
     mini = `<section class="card" style="margin:12px 16px 0"><div style="display:flex;justify-content:space-between;align-items:baseline"><h2 style="font-size:19px">In ${esc(b.name)}</h2><span class="note">${n} square${n === 1 ? '' : 's'}</span></div><div role="img" aria-label="Squares used in ${esc(b.name)}" style="margin-top:8px;display:grid;grid-template-columns:repeat(${g.L},minmax(0,1fr));grid-auto-rows:${Math.max(14, Math.min(26, 300 / g.L))}px;gap:3px;padding:5px 10px;background:var(--bedEdge);border-radius:${b.round ? 22 : 8}px">${sq}</div><button class="btn small" data-act="openplanner" data-id="${esc(b.id)}" style="margin-top:8px">Open bed plan</button></section>`; }
   return `<div class="ov" role="dialog" aria-label="${esc(r.label)}"><div class="wrap"><div class="ovhead">${backBtn('Back')}<span class="mute" style="font-weight:700">${esc(b ? b.name : '')}</span></div>
   <div style="display:flex;align-items:center;gap:14px;padding:0 18px 12px"><div class="ico" style="width:108px;height:108px;border-radius:24px;background:${tint(c.c2, 28)}">${icon(c, 96)}</div><div style="min-width:0;flex:1"><h1 style="font-size:32px">${esc(c.n)}</h1><span class="pchip" style="--c:${c.c2};padding:3px 10px;margin-top:6px">${esc(FAMILY[c.f] || 'Plant')}</span>${p.perennial ? '<p class="note" style="margin:6px 0 0">Every year since ' + esc(p.year) + '</p>' : ''}</div></div>
-  <section class="card" style="margin:0 16px"><h2 style="font-size:19px;margin-bottom:8px">Variety</h2><div class="vwrap">${['', ...vars].map(v => `<button class="vchip" aria-pressed="${(p.variety || '') === v}" data-act="setvar" data-v="${esc(v)}">${v ? esc(v) : 'Not specific'}</button>`).join('')}</div>
+  <section class="card" style="margin:0 16px"><h2 style="font-size:19px;margin-bottom:8px">Variety</h2><div class="vwrap">${['', ...vars].map(v => `<button class="vchip" aria-pressed="${(p.variety || '') === v}" data-act="setvar" data-v="${esc(v)}">${v ? vlab(c.k, v) : 'Not specific'}</button>`).join('')}</div>
   <div class="row" style="margin-top:8px"><input class="input" id="varIn" placeholder="Or type your own variety" value="${vars.includes(p.variety) || !p.variety ? '' : esc(p.variety)}" style="flex:3 1 160px"><button class="btn green" data-act="savevar" style="flex:1 1 80px">Use</button></div></section>
   <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:12px 16px 0"><div class="stat"><b>${perSq(c).per > 1 ? '1/' + perSq(c).per : perSq(c).n}</b><span>per square</span></div><div class="stat"><b>${c.sp >= 36 ? Math.round(c.sp / 12) + ' ft' : c.sp + ' in'}</b><span>spacing</span></div><div class="stat"><b>${c.per ? '—' : c.d + ' d'}</b><span>to harvest</span></div><div class="stat"><b>${({ 'Leafy greens': 'Part', Herbs: 'Full' })[c.cat] || 'Full'}</b><span>sun</span></div></div>
   <section class="card" style="margin:12px 16px 0"><h2 style="font-size:19px;margin-bottom:8px">${Y} timeline</h2>
@@ -579,9 +579,9 @@ function cropOv(k) {
   return `<div class="ov" role="dialog" aria-label="${esc(c.n)}"><div class="wrap"><div class="ovhead">${backBtn('Back to plants')}<span class="mute" style="font-weight:700">${esc(c.cat)}</span></div>
   <div style="display:flex;align-items:center;gap:14px;padding:0 18px 12px"><div class="ico" style="width:100px;height:100px;border-radius:24px;background:${tint(c.c2, 28)}">${icon(c, 88)}</div><div><h1 style="font-size:32px">${esc(c.n)}</h1><span class="pchip" style="--c:${c.c2};padding:3px 10px;margin-top:6px">${esc(FAMILY[c.f] || 'Plant')}</span></div></div>
   <section class="card" style="margin:0 16px"><h2 style="font-size:19px">${esc(UI.year)} timing</h2><ul class="dates">${dates.map(([d, t]) => `<li><b>${d}</b><span>${esc(t)}</span></li>`).join('')}</ul><p class="note" style="margin:8px 0 0">${perText(c)} · ${c.sp >= 36 ? Math.round(c.sp / 12) + ' ft' : c.sp + ' in'} apart. Follow the seed packet when it differs.</p>${hardyNote(c) ? `<p class="idea-l" style="margin-top:8px">${esc(hardyNote(c))}</p>` : ''}</section>
-  ${seedsOf(c.k).length ? `<section class="card" style="margin:12px 16px 0"><h2 style="font-size:19px;margin-bottom:6px">Your seeds</h2>${seedsOf(c.k).map(sd => `<div class="impprev"><div style="flex:1;min-width:0"><b>${esc(sd.variety || 'No variety listed')}</b><span class="note" style="display:block">${esc(seedLine(sd) || 'No details')}</span></div><button class="btn small" data-act="delseed" data-id="${esc(sd.id)}" aria-label="Remove ${esc(sd.variety || 'this seed')}">${UI.confirm === 'delseed:' + sd.id ? 'Remove?' : '✕'}</button></div>`).join('')}</section>` : ''}
+  ${seedsOf(c.k).length ? `<section class="card" style="margin:12px 16px 0"><h2 style="font-size:19px;margin-bottom:6px">Your seeds</h2>${seedsOf(c.k).map(sd => `<div class="impprev"><div style="flex:1;min-width:0"><b>${isAtom(sd) ? '<span class="atom">☢</span>' : ''}${esc(sd.variety || 'No variety listed')}</b>${badges(sd)}<span class="note" style="display:block">${esc(seedLine(sd) || 'No details')}</span></div><button class="btn small" data-act="delseed" data-id="${esc(sd.id)}" aria-label="Remove ${esc(sd.variety || 'this seed')}">${UI.confirm === 'delseed:' + sd.id ? 'Remove?' : '✕'}</button></div>`).join('')}</section>` : ''}
   <section class="card" style="margin:12px 16px 0"><h2 style="font-size:19px;margin-bottom:8px">Varieties</h2>
-  ${mine.length ? `<p class="note" style="margin:0 0 6px;font-weight:700">Yours</p><div class="vwrap" style="margin-bottom:10px">${mine.map(v => `<button class="vchip" aria-pressed="${chosen === v}" data-act="cropvar" data-v="${esc(v)}">${esc(v)}</button>`).join('')}</div>` : ''}
+  ${mine.length ? `<p class="note" style="margin:0 0 6px;font-weight:700">Yours</p><div class="vwrap" style="margin-bottom:10px">${mine.map(v => `<button class="vchip" aria-pressed="${chosen === v}" data-act="cropvar" data-v="${esc(v)}">${vlab(c.k, v)}</button>`).join('')}</div>` : ''}
   ${c.v.filter(v => !mine.some(m => m.toLowerCase() === v.toLowerCase())).length ? `<p class="note" style="margin:0 0 6px;font-weight:700">Popular</p><div class="vwrap">${c.v.filter(v => !mine.some(m => m.toLowerCase() === v.toLowerCase())).map(v => `<button class="vchip" aria-pressed="${chosen === v}" data-act="cropvar" data-v="${esc(v)}">${esc(v)}</button>`).join('')}</div>` : ''}
   <div class="row" style="margin-top:10px"><input class="input" id="cvIn" placeholder="Add your own variety" style="flex:3 1 160px"><button class="btn green" data-act="addvar" style="flex:1 1 80px">Add</button></div></section>
   <div class="actions" style="padding:12px 16px"><button class="btn primary" data-act="plantin">Plant ${chosen ? '‘' + esc(chosen) + '’' : 'it'} in a bed…</button></div>
@@ -601,7 +601,7 @@ function pickerBS() {
   if (P.step === 'var') {
     const c = cropByKey(P.k), vars = uniqV([...myVarieties(c.k), ...c.v]), b = bedOf(P.bedId);
     return bsWrap(`<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px"><button class="back" data-act="pickback" aria-label="Back to plant list"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>${icon(c, 44)}<div><h2 style="font-size:22px">${esc(c.n)}</h2><p class="sub">Which variety? You can change it later.</p></div></div>
-    <div class="vwrap">${['', ...vars].map(v => `<button class="vchip" aria-pressed="${(P.v || '') === v}" data-act="pickvar" data-v="${esc(v)}">${v ? esc(v) : 'Not specific'}</button>`).join('')}</div>
+    <div class="vwrap">${['', ...vars].map(v => `<button class="vchip" aria-pressed="${(P.v || '') === v}" data-act="pickvar" data-v="${esc(v)}">${v ? vlab(c.k, v) : 'Not specific'}</button>`).join('')}</div>
     <input class="input" id="pvIn" placeholder="Or type a variety" value="${esc(P.custom || '')}" style="margin-top:10px">
     <button class="btn primary" data-act="pickadd" style="width:100%;margin-top:12px">Add to ${esc(b ? b.name : 'bed')}</button>`, 'Choose a variety');
   }
@@ -849,7 +849,7 @@ function hardyNote(c) {
 
 /* ---------------- seed list import (CSV / Excel) ---------------- */
 const IMPF = [['', 'Skip this column'], ['crop', 'Plant'], ['variety', 'Variety'], ['dtm', 'Days to harvest'], ['sp', 'Spacing (inches)'], ['indoor', 'Weeks indoors before frost'],
-  ['out', 'Plant out (wks after frost)'], ['source', 'Source / company'], ['year', 'Year'], ['qty', 'Amount'], ['notes', 'Notes']];
+  ['out', 'Plant out (wks after frost)'], ['source', 'Source / company'], ['year', 'Year'], ['qty', 'Amount'], ['notes', 'Notes'], ['tag', 'Tag (shown as a badge)']];
 const IMPG = [['crop', /^(crop|plant|type|vegetable|veg|kind|species|common|category|family)\b|plant\s*(type|name)/], ['variety', /(variet|cultivar|strain|^name$|seed\s*name)/],
   ['dtm', /(days|dtm|matur|to\s*harvest)/], ['sp', /(spac|apart|distance)/], ['indoor', /(indoor|inside|start\s*seed|weeks\s*before)/], ['out', /(transplant|plant\s*out|outdoor|direct\s*sow|weeks\s*after)/],
   ['source', /(source|company|seller|vendor|brand|supplier|from|store)/], ['year', /(year|packed|bought|purchas|^date|pack\s*date)/], ['qty', /(qty|quantit|amount|count|packet|how\s*many|#)/],
@@ -950,12 +950,15 @@ function impRows() {
       else { const vb = deacc(variety.replace(/\s*\(.*?\)\s*/g, ' ')).trim().toLowerCase(), inV = c => c.v.some(x => deacc(x.replace(/\s*\(.*?\)\s*/g, ' ')).trim().toLowerCase() === vb);
         if (!inV(CROP[k])) { const alt = CROPS.find(c => c.f === CROP[k].f && c.k !== k && inV(c)); if (alt) k = alt.k; } }
     }
-    if (k === 'pepper' || k === 'hotpepper') { const m = r.join(' ').match(/([\d,.]+)\s*k?\s*SHU/i); if (m) { const n = parseFloat(m[1].replace(/,/g, '')) * (/k\s*SHU/i.test(m[0]) ? 1000 : 1); k = n >= 2500 ? 'hotpepper' : 'pepper'; } else if (k === 'pepper' && variety && matchCrop(variety) === 'hotpepper') k = 'hotpepper'; }
+    let heat = '', tag = o.tag || '', notes = o.notes.join(' · ');
+    const rawVariety = variety, raw = r.join(' ');
+    if (k === 'pepper' || k === 'hotpepper') { const n = shuOf(raw); if (n !== '') { heat = n; k = n >= 2500 ? 'hotpepper' : 'pepper'; notes = stripShu(notes); } else if (k === 'pepper' && variety && matchCrop(variety) === 'hotpepper') k = 'hotpepper'; }
     if (/^(flowers?|mix|seeds?|plants?)$/i.test(variety)) variety = '';
+    if (ATOMIC_RE.test(raw)) { const a = atomize(variety); variety = a.v; if (!tag) tag = a.tag; }
     const fx = k ? null : (I.fix[label.toLowerCase()] || guess || null);
     if (fx && fx !== 'own' && fx !== 'skip') k = fx;
     out.push({ guess: !!guess && !k ? '' : guess, k, label, variety: variety === label && !k ? '' : variety, fix: k ? 'crop' : (fx || 'own'), dtm: num(o.dtm), sp: num(o.sp, true), indoor: num(o.indoor), out: num(o.out),
-      source: o.source || '', year: o.year ? yearOf(o.year) : '', qty: o.qty || '', notes: o.notes.join(' · ') });
+      source: o.source || '', year: o.year ? yearOf(o.year) : '', qty: o.qty || '', notes, heat, tag, rawVariety });
   }
   return out;
 }
@@ -963,7 +966,7 @@ function runImport() {
   const rows = impRows(); let added = 0, updated = 0, own = 0, skipped = 0; const ownMade = {};
   for (const r of rows) {
     if (r.fix === 'skip') { skipped++; continue; }
-    const extra = { dtm: r.dtm, sp: r.sp, indoor: r.indoor, out: r.out, source: r.source, year: r.year, qty: r.qty, notes: r.notes };
+    const extra = { dtm: r.dtm, sp: r.sp, indoor: r.indoor, out: r.out, source: r.source, year: r.year, qty: r.qty, notes: r.notes, heat: r.heat, tag: r.tag };
     if (!r.k) {
       const key = r.label.toLowerCase(); let s = ownMade[key] || S.seeds.find(x => x.custom && (x.cropName || '').toLowerCase() === key);
       if (!s) { s = { id: rid(), custom: true, cropName: r.label, variety: r.label, cat: 'Other', like: '', per: false, notes: '' }; S.seeds.push(s); own++; }
@@ -972,8 +975,10 @@ function runImport() {
       const bits = [r.variety && r.variety !== r.label ? r.variety : '', r.notes].filter(Boolean).join(' · '); if (bits && !(s.notes || '').includes(bits)) s.notes = [s.notes, bits].filter(Boolean).join('\n');
       continue;
     }
-    const v = (r.variety || '').trim(), ex = S.seeds.find(s => !s.custom && seedKey(s) === r.k && (s.variety || '').toLowerCase() === v.toLowerCase());
-    if (ex) { let ch = false; for (const f in extra) if (extra[f] !== '' && (ex[f] === undefined || ex[f] === '')) { ex[f] = extra[f]; ch = true; } if (ch) updated++; else skipped++; }
+    const v = (r.variety || '').trim(), rv = (r.rawVariety || '').trim().toLowerCase();
+    const ex = S.seeds.find(s => !s.custom && seedKey(s) === r.k && (s.variety || '').toLowerCase() === v.toLowerCase())
+      || (rv && rv !== v.toLowerCase() ? S.seeds.find(s => !s.custom && seedKey(s) === r.k && (s.variety || '').toLowerCase() === rv) : null);
+    if (ex) { let ch = false; if (ex.variety !== v) { renameVariety(ex, v); ch = true; } for (const f in extra) if (extra[f] !== '' && (ex[f] === undefined || ex[f] === '')) { ex[f] = extra[f]; ch = true; } if (ch) updated++; else skipped++; }
     else { S.seeds.push({ id: rid(), crop: r.k, cropName: CROP[r.k].n, variety: v, ...extra }); added++; }
   }
   return { added, updated, own, skipped };
@@ -996,7 +1001,7 @@ function importOv() {
   const unkList = Object.entries(unk);
   if (unkList.length) h += `<section class="card"><h2 style="font-size:19px">Check these plants</h2><p class="note" style="margin:2px 0 8px">I wasn’t sure about these. Match each one to a plant, add it as your own, or skip it. My best guess is already picked where I had one.</p>
     ${unkList.map(([l, { n, g }]) => { const v = I.fix[l.toLowerCase()] || g || 'own'; return `<div class="impcol"><div style="min-width:0"><b>${esc(l)}</b><span class="note">${n} row${n > 1 ? 's' : ''}</span></div><select data-imp-fix="${esc(l.toLowerCase())}" aria-label="What is ${esc(l)}"><option value="own"${v === 'own' ? ' selected' : ''}>Add as my own plant</option><option value="skip"${v === 'skip' ? ' selected' : ''}>Skip</option><optgroup label="It’s a kind of…">${CROPS.map(c => `<option value="${c.k}"${v === c.k ? ' selected' : ''}>${esc(c.n)}</option>`).join('')}</optgroup></select></div>`; }).join('')}</section>`;
-  const go = rows.filter(r => r.fix !== 'skip'), desc = r => [r.dtm && r.dtm + ' days', r.sp && r.sp + ' in apart', r.indoor && 'start ' + r.indoor + ' wk before', r.source, r.year, r.qty, r.notes].filter(Boolean).join(' · ');
+  const go = rows.filter(r => r.fix !== 'skip'), desc = r => [r.heat !== '' && (+r.heat).toLocaleString('en-US') + ' SHU', r.tag, r.dtm && r.dtm + ' days', r.sp && r.sp + ' in apart', r.indoor && 'start ' + r.indoor + ' wk before', r.source, r.year, r.qty, r.notes].filter(Boolean).join(' · ');
   h += `<section class="card"><h2 style="font-size:19px;margin-bottom:6px">Preview</h2>${go.slice(0, 8).map(r => `<div class="impprev">${r.k ? icon(CROP[r.k], 30) : '<span style="width:30px"></span>'}<div style="min-width:0"><b>${esc(r.k ? CROP[r.k].n : r.label)}${r.variety ? ` ‘${esc(r.variety)}’` : ''}</b>${r.k ? '' : ' <span class="note">(your own plant)</span>'}<span class="note" style="display:block">${esc(desc(r))}</span></div></div>`).join('')}${go.length > 8 ? `<p class="note">…and ${go.length - 8} more</p>` : ''}</section>
   <button class="btn primary" data-act="impgo"${go.length ? '' : ' disabled'}>Import ${go.length} row${go.length === 1 ? '' : 's'}</button><p class="note" style="text-align:center">Varieties you already have are filled in, not doubled.</p>`;
   return h + '</div></div></div>';
@@ -1009,7 +1014,27 @@ async function onImpFile(f) {
   catch (e) { UI.imp.err = e.message && e.message.length > 12 ? e.message : 'Couldn’t read that file.'; }
   renderOv();
 }
-function seedsOf(k) { return S.seeds.filter(s => !s.custom && seedKey(s) === k); }
+const rads = s => { const m = String(s.variety || '').match(/([\d,.]+)\s*(k)?\s*rads?/i); return m ? parseFloat(m[1].replace(/,/g, '')) * (m[2] ? 1e3 : 1) : (isCtl(s) ? 0 : -1); };
+const byHeat = (a, b) => (N(b.heat, -1) - N(a.heat, -1)) || (rads(a) - rads(b));
+function seedsOf(k) { return S.seeds.filter(s => !s.custom && seedKey(s) === k).sort(byHeat); }
+const ATOMIC_RE = /(atomic|irradiat|gamma ray|united nuclear|\d[\d,.]*\s*k?\s*rads?\b)/i;
+function shuOf(t) { const m = String(t || '').match(/([\d,.]+)\s*(k|m)?\s*SHU/i); if (!m) return ''; const mult = !m[2] ? 1 : /k/i.test(m[2]) ? 1e3 : 1e6; return Math.round(parseFloat(m[1].replace(/,/g, '')) * mult); }
+const stripShu = t => String(t || '').replace(/([\d,.]+)\s*(k|m)?\s*SHU/ig, '').replace(/^[\s·,;-]+|[\s·,;-]+$/g, '').replace(/\s*·\s*·\s*/g, ' · ');
+function atomize(v) { const ctl = /\bcontrol\b/i.test(v) && !/\d\s*k?\s*rads?/i.test(v); return { v: /^atomic\b/i.test(v) ? v : ('Atomic ' + (v || '')).trim(), tag: ctl ? 'Control, not irradiated' : 'Irradiated' }; }
+function renameVariety(sd, v) { const old = (sd.variety || '').toLowerCase(), k = seedKey(sd); S.plantings.forEach(p => { if ((p.crop === k || p.seedId === sd.id) && (p.variety || '').toLowerCase() === old && old) p.variety = v; }); sd.variety = v; }
+const seedFor = (k, v) => v ? S.seeds.find(s => !s.custom && seedKey(s) === k && (s.variety || '').toLowerCase() === v.toLowerCase()) : null;
+const heatCol = n => n < 2500 ? 'var(--leaf)' : n < 30000 ? '#D9A21B' : n < 100000 ? '#E0751F' : n < 500000 ? '#C8322A' : '#8A1F5A';
+const shortShu = n => n >= 1e6 ? (Math.round(n / 1e5) / 10) + 'M' : n >= 1000 ? Math.round(n / 1000) + 'k' : String(n);
+const isAtom = s => !!(s && s.tag && /irradiat/i.test(s.tag) && !/not irradiat/i.test(s.tag));
+const isCtl = s => !!(s && s.tag && /not irradiat/i.test(s.tag));
+function badges(s) { if (!s) return ''; let h = ''; if (has(s.heat)) h += `<span class="badge" style="--b:${heatCol(+s.heat)}">${(+s.heat).toLocaleString('en-US')} SHU</span>`;
+  if (s.tag) h += `<span class="badge${isAtom(s) ? ' atomic' : isCtl(s) ? ' ctl' : ''}">${isAtom(s) ? '☢ ' : ''}${esc(s.tag)}</span>`; return h; }
+function vlab(k, v) { const s = seedFor(k, v); return `${isAtom(s) ? '<span class="atom" aria-label="Irradiated">☢</span>' : ''}${esc(v)}${s && has(s.heat) ? `<span class="vh" style="color:${heatCol(+s.heat)}">${shortShu(+s.heat)}</span>` : ''}`; }
+function migrateSeeds() { let ch = false;
+  for (const sd of S.seeds) { if (sd.custom) continue; const k = seedKey(sd);
+    if ((k === 'pepper' || k === 'hotpepper') && !has(sd.heat)) { const n = shuOf(sd.notes); if (n !== '') { sd.heat = n; sd.notes = stripShu(sd.notes); ch = true; } }
+    if (!sd.tag && ATOMIC_RE.test([sd.variety, sd.source, sd.notes].join(' '))) { const a = atomize(sd.variety || ''); renameVariety(sd, a.v); sd.tag = a.tag; ch = true; } }
+  return ch; }
 function seedLine(s) { return [has(s.dtm) && s.dtm + ' days', has(s.sp) && s.sp + ' in apart', has(s.indoor) && 'start ' + s.indoor + ' wk early', s.source, s.year, s.qty, s.notes].filter(Boolean).join(' · '); }
 function linkSeed(p) { const c = cropByKey(p.crop); if (!c || !p.crop) return; const v = (p.variety || '').toLowerCase(); const s = v && S.seeds.find(x => !x.custom && seedKey(x) === p.crop && (x.variety || '').toLowerCase() === v); if (s) p.seedId = s.id; else if (p.seedId && !S.seeds.find(x => x.id === p.seedId && x.custom)) delete p.seedId; }
 
@@ -1244,7 +1269,7 @@ window.gpBack = () => {
 applyTheme();
 (async () => {
   if (!load()) { try { const r = await fetch('seed.json'); if (r.ok) { importAll(await r.json()); save(); } } catch (e) {} }
-  { let ch = false; for (const p of S.plantings) if (p.perennial === undefined && cropOf(p).per) { p.perennial = true; ch = true; } if (ch) save(); }
+  { let ch = migrateSeeds(); for (const p of S.plantings) if (p.perennial === undefined && cropOf(p).per) { p.perennial = true; ch = true; } if (ch) save(); }
   render();
   requestAnimationFrame(() => { if (UI.tab === 'yard' && svg && svg.clientWidth !== lastW) drawMap(); });
 })();
