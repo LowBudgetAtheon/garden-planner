@@ -1,0 +1,6 @@
+<resources>
+    <!-- Full name: shown in Settings > Apps -->
+    <string name="app_name">Garden Planner</string>
+    <!-- Name under the icon on the home screen -->
+    <string name="launcher_name">Garden Planner</string>
+</resources>

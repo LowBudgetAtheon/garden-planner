@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A seedling in a raised bed: two leaves on a stem above soil. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- bed -->
+    <path android:pathData="M33,70 h42 a4,4 0 0 1 4,4 v6 a4,4 0 0 1 -4,4 h-42 a4,4 0 0 1 -4,-4 v-6 a4,4 0 0 1 4,-4 z" android:fillColor="#8D6542"/>
+    <path android:pathData="M35,70 q19,-6 38,0 z" android:fillColor="#5E4128"/>
+    <!-- stem -->
+    <path android:pathData="M52.6,69 v-22 a1.4,1.4 0 0 1 2.8,0 v22 z" android:fillColor="#B7E08F"/>
+    <!-- left leaf -->
+    <path android:pathData="M54,56 C44,57 35,51 32,40 C43,39 52,45 54,56 Z" android:fillColor="#9BD47A"/>
+    <!-- right leaf -->
+    <path android:pathData="M54,48 C55,36 63,28 76,27 C77,40 67,48 54,48 Z" android:fillColor="#CFEAB0"/>
+</vector>
