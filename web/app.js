@@ -44,9 +44,10 @@ function applyTheme() {
 try { mq.addEventListener('change', () => { applyTheme(); drawMap(); }); } catch (e) {}
 
 /* ---------------- plants ---------------- */
-const ALIAS = CROPS.flatMap(c => [c.n.toLowerCase(), c.k, ...(c.a ? c.a.split(',') : [])].map(a => [a.trim(), c.k])).filter(x => x[0]).sort((a, b) => b[0].length - a[0].length);
+const deacc = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const ALIAS = CROPS.flatMap(c => [c.n.toLowerCase(), c.k, ...(c.a ? c.a.split(',') : [])].map(a => [deacc(a.trim()), c.k])).filter(x => x[0]).sort((a, b) => b[0].length - a[0].length);
 function matchCrop(t) {
-  t = String(t || '').toLowerCase().trim(); if (!t) return null; if (CROP[t]) return t;
+  t = deacc(t).toLowerCase().trim(); if (!t) return null; if (CROP[t]) return t;
   for (const [a, k] of ALIAS) if (t === a) return k;
   for (const [a, k] of ALIAS) if (a.length > 3 && t.includes(a)) return k;
   return null;
@@ -642,15 +643,15 @@ const FULLSUN = new Set([...CROPS.filter(c => ['Fruiting veg', 'Squash & melons'
   ...'sweetpotato peanut yacon sunchoke bushbean polebean drybean runnerbean limabean edamame cowpea chickpea lentil basil rosemary lavender thyme oregano sage lemongrass stevia sunflower zinnia cosmos marigold amaranth'.split(' ')]);
 const CLIMB = SETOF('polebean runnerbean limabean cowpea pea sweetpea cucumber cucamelon melon gourd luffa malabar tomato grape blackberry');
 const SPRAWL = SETOF('zucchini summersquash wsquash pumpkin watermelon melon gourd luffa sweetpotato cucumber');
-const SPREADS = SETOF('mint lemonbalm horseradish sunchoke raspberry blackberry catnip oregano');
-const BEE = SETOF('borage lavender zinnia cosmos sunflower calendula chamomile catnip oregano thyme dill marigold nasturtium');
+const SPREADS = SETOF('chineselantern mint lemonbalm horseradish sunchoke raspberry blackberry catnip oregano');
+const BEE = SETOF('milkweed beebalm phacelia wildflower poppy buckwheat clover borage lavender zinnia cosmos sunflower calendula chamomile catnip oregano thyme dill marigold nasturtium');
 const GUARD = SETOF('nasturtium marigold calendula basil dill chives garlic borage');
 const NEEDBEE = c => c.f === 'cuc' || ['Fruit'].includes(c.cat) || ['eggplant', 'pepper', 'hotpepper', 'tomatillo', 'strawberry'].includes(c.k);
 const COMMON = SETOF('tomato pepper basil lettuce cucumber zucchini bushbean polebean pea carrot radish spinach kale onion garlic marigold nasturtium dill parsley cilantro chives beet chard zinnia borage');
 const FALLOK = SETOF('kale collards spinach lettuce arugula radish turnip bokchoy tatsoi mizuna mache claytonia broccoliraab kohlrabi beet mustardgreens cilantro chard pea garlic shallot');
 const EARLY = SETOF('radish arugula spinach lettuce pea mizuna tatsoi mache scallion mustardgreens bokchoy kohlrabi turnip');
 const MINGAL0 = { 'Leafy greens': 2, Herbs: 2, 'Cabbage family': 5, 'Roots & tubers': 5, 'Onion family': 2, 'Beans & peas': 3, 'Fruiting veg': 5, 'Squash & melons': 15, Fruit: 15, Flowers: 2 };
-const MINGAL = { tomato: 10, tomatillo: 10, corn: 15, popcorn: 15, cucamelon: 3, okra: 7, pepper: 3, hotpepper: 3, zucchini: 10, summersquash: 10, pumpkin: 25, watermelon: 20, melon: 10,
+const MINGAL = { lotus: 20, milkweed: 5, wheat: 10, clover: 2, buckwheat: 5, oats: 10, winterrye: 10, tomato: 10, tomatillo: 10, corn: 15, popcorn: 15, cucamelon: 3, okra: 7, pepper: 3, hotpepper: 3, zucchini: 10, summersquash: 10, pumpkin: 25, watermelon: 20, melon: 10,
   radish: 1, lettuce: 1, spinach: 1, arugula: 1, mizuna: 1, tatsoi: 1, mache: 1, claytonia: 1, kale: 3, collards: 5, chard: 3, malabar: 3, amaranth: 3, brussels: 7, horseradish: 7,
   carrot: 3, beet: 3, potato: 10, sweetpotato: 10, ginger: 3, yacon: 15, sunchoke: 15, celeriac: 3, leek: 3, polebean: 5, drybean: 5, runnerbean: 7, fava: 5, basil: 1, parsley: 1,
   cilantro: 1, chives: 1, thyme: 1, rosemary: 5, lavender: 5, sage: 3, lemongrass: 5, fennel: 3, celery: 3, sunflower: 5, strawberry: 2, blueberry: 15, fig: 15, raspberry: 10,
@@ -838,7 +839,7 @@ const ZONES = { '5a': ['05-15', '09-30'], '5b': ['05-10', '10-05'], '6a': ['05-0
   '8a': ['03-28', '11-15'], '8b': ['03-20', '11-22'], '9a': ['02-28', '12-01'], '9b': ['02-15', '12-10'] };
 const zone = () => sett().zone || '7b';
 const zoneN = z => parseInt(z, 10) + (/b$/.test(z) ? .5 : 0);
-const HARDY = { fig: 8, rosemary: 8, lemongrass: 10, ginger: 8, stevia: 9, yacon: 9, lavender: 5, sage: 5, thyme: 5, oregano: 5, tarragon: 4, mint: 4, lemonbalm: 4, chives: 3,
+const HARDY = { chineselantern: 3, milkweed: 3, beebalm: 4, marshmallow: 3, lotus: 6, fig: 8, rosemary: 8, lemongrass: 10, ginger: 8, stevia: 9, yacon: 9, lavender: 5, sage: 5, thyme: 5, oregano: 5, tarragon: 4, mint: 4, lemonbalm: 4, chives: 3,
   catnip: 4, sorrel: 4, horseradish: 3, sunchoke: 3, strawberry: 4, raspberry: 4, blackberry: 5, blueberry: 4, grape: 5, apple: 4, pear: 4, peach: 5, cherry: 5, plum: 4, rhubarb: 3, asparagus: 3 };
 function hardyNote(c) {
   const H = HARDY[c.k]; if (!H || zoneN(zone()) >= H) return '';
@@ -911,7 +912,7 @@ async function readImportFile(file) {
 }
 const clean = rows => rows.map(r => r.map(x => String(x ?? '').trim())).filter(r => r.some(Boolean));
 function findCrop(t) {
-  const s = String(t || '').toLowerCase().trim().replace(/\s+/g, ' '); if (!s) return null; if (CROP[s]) return { k: s, a: s, exact: 1 };
+  const s = deacc(t).toLowerCase().trim().replace(/\s+/g, ' '); if (!s) return null; if (CROP[s]) return { k: s, a: s, exact: 1 };
   const forms = [s, s.replace(/(es|s)$/, ''), s.replace(/s$/, '')]; if (s.includes(',')) { const [x, y] = s.split(/\s*,\s*/); forms.push(`${y} ${x}`, `${y} ${x}`.replace(/s$/, '')); }
   for (const f of forms) for (const [a, k] of ALIAS) if (f === a || f === a.replace(/s$/, '')) return { k, a, exact: 1 };
   for (const [a, k] of ALIAS) if (a.length > 2 && new RegExp('(^|[^a-z])' + a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + 's?($|[^a-z])').test(s)) return { k, a };
@@ -940,6 +941,17 @@ function impRows() {
     if (fc) { if (fc.exact) k = fc.k; else guess = fc.k; }
     if (!k && !o.crop) { const fv = findCrop(o.variety); if (fv) { k = fv.k; variety = o.variety.replace(new RegExp(fv.a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + 's?', 'i'), '').replace(/^[\s,:\-–()]+|[\s,:\-–()]+$/g, '').replace(/\(\s*\)/g, '').trim(); } }
     if (!k && o.crop && o.variety) { const fv = findCrop(o.variety); if (fv) k = fv.k; }
+    if (!k && !guess && variety) { const vb = deacc(variety.replace(/\s*\(.*?\)\s*/g, ' ')).trim().toLowerCase(), lw = deacc(label).toLowerCase().replace(/s$/, '');
+      const cand = CROPS.filter(c => c.v.some(x => deacc(x.replace(/\s*\(.*?\)\s*/g, ' ')).trim().toLowerCase() === vb));
+      const pick = cand.find(c => (c.n + ' ' + c.a).toLowerCase().includes(lw)) || (cand.length === 1 && !o.crop ? cand[0] : null); if (pick) k = pick.k; }
+    if (k && variety) {
+      const ex = findCrop(variety);
+      if (ex && ex.exact) { if (ex.k === k) variety = ''; else if (CROP[ex.k].f === CROP[k].f) { const keep = CROP[ex.k].v.some(x => x.toLowerCase() === variety.toLowerCase()); k = ex.k; if (!keep) variety = ''; } }
+      else { const vb = deacc(variety.replace(/\s*\(.*?\)\s*/g, ' ')).trim().toLowerCase(), inV = c => c.v.some(x => deacc(x.replace(/\s*\(.*?\)\s*/g, ' ')).trim().toLowerCase() === vb);
+        if (!inV(CROP[k])) { const alt = CROPS.find(c => c.f === CROP[k].f && c.k !== k && inV(c)); if (alt) k = alt.k; } }
+    }
+    if (k === 'pepper' || k === 'hotpepper') { const m = r.join(' ').match(/([\d,.]+)\s*k?\s*SHU/i); if (m) { const n = parseFloat(m[1].replace(/,/g, '')) * (/k\s*SHU/i.test(m[0]) ? 1000 : 1); k = n >= 2500 ? 'hotpepper' : 'pepper'; } else if (k === 'pepper' && variety && matchCrop(variety) === 'hotpepper') k = 'hotpepper'; }
+    if (/^(flowers?|mix|seeds?|plants?)$/i.test(variety)) variety = '';
     const fx = k ? null : (I.fix[label.toLowerCase()] || guess || null);
     if (fx && fx !== 'own' && fx !== 'skip') k = fx;
     out.push({ guess: !!guess && !k ? '' : guess, k, label, variety: variety === label && !k ? '' : variety, fix: k ? 'crop' : (fx || 'own'), dtm: num(o.dtm), sp: num(o.sp, true), indoor: num(o.indoor), out: num(o.out),
@@ -991,7 +1003,9 @@ function importOv() {
 }
 async function onImpFile(f) {
   UI.imp = { name: f.name, head: true, si: 0, map: [], fix: {} };
-  try { const sheets = (await readImportFile(f)).filter(s => clean(s.rows).length); if (!sheets.length) throw new Error('That file looks empty.'); UI.imp.sheets = sheets; impSetMap(); }
+  try { const sheets = (await readImportFile(f)).filter(s => clean(s.rows).length); if (!sheets.length) throw new Error('That file looks empty.'); UI.imp.sheets = sheets;
+    let best = 0, bs = -1; sheets.forEach((sh, i) => { let n = 0; for (const r of clean(sh.rows).slice(0, 80)) for (const v of r) { const f = findCrop(v); if (f && f.exact) n++; } if (n > bs) { bs = n; best = i; } });
+    UI.imp.si = best; impSetMap(); }
   catch (e) { UI.imp.err = e.message && e.message.length > 12 ? e.message : 'Couldn’t read that file.'; }
   renderOv();
 }

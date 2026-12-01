@@ -5,13 +5,13 @@
    days to harvest (from planting out / sowing), spacing (inches), perennial (1/0),
    extra search words, varieties (| separated).
    Timing is general guidance for USDA zone 7 (Long Island); the seed packet wins. */
-const CAT_ORDER = ['Fruiting veg', 'Squash & melons', 'Leafy greens', 'Cabbage family', 'Roots & tubers', 'Onion family', 'Beans & peas', 'Herbs', 'Fruit', 'Flowers'];
+const CAT_ORDER = ['Fruiting veg', 'Squash & melons', 'Leafy greens', 'Cabbage family', 'Roots & tubers', 'Onion family', 'Beans & peas', 'Herbs', 'Fruit', 'Flowers', 'Grains & cover crops'];
 const FAMILY = {
   sol: 'Nightshade family', cuc: 'Squash family', ast: 'Daisy family', ama: 'Beet & spinach family', bra: 'Cabbage family',
   api: 'Carrot family', all: 'Onion family', leg: 'Bean & pea family', lam: 'Mint family', ros: 'Rose family',
   poa: 'Grass family', mal: 'Mallow family', con: 'Morning glory family', eri: 'Heath family', vit: 'Grape family',
   mor: 'Fig family', pol: 'Buckwheat family', asp: 'Asparagus family', zin: 'Ginger family', bor: 'Borage family',
-  tro: 'Nasturtium family', oth: 'Other'
+  tro: 'Nasturtium family', apo: 'Milkweed family', pap: 'Poppy family', nel: 'Lotus family', oth: 'Other'
 };
 const _C = [
 /* ---------- Fruiting veg ---------- */
@@ -146,7 +146,21 @@ const _C = [
 ['zinnia','Zinnia','Flowers','ast','flower','#4E8A3A','#D2435E',null,null,2,null,70,12,0,'','Benary\'s Giant|State Fair|Persian Carpet|Queen Lime'],
 ['sunflower','Sunflower','Flowers','ast','flower','#4E8A3A','#E9C64C',null,null,1,null,80,18,0,'','Mammoth Grey Stripe|Teddy Bear|Autumn Beauty|Lemon Queen|Velvet Queen'],
 ['cosmos','Cosmos','Flowers','ast','flower','#6FA84E','#D27AA6',null,null,1,null,75,12,0,'','Sensation|Double Click|Cosmic Orange'],
-['sweetpea','Sweet peas','Flowers','leg','flower','#6FA84E','#B27AC8',null,null,-6,null,75,6,0,'','Cupani|April in Paris|Royal Mix']
+['sweetpea','Sweet peas','Flowers','leg','flower','#6FA84E','#B27AC8',null,null,-6,null,75,6,0,'','Cupani|April in Paris|Royal Mix'],
+['milkweed','Milkweed','Flowers','apo','flower','#4E7A3A','#E0752F',-8,2,null,null,365,18,1,'butterflyweed,butterfly weed,asclepias,common milkweed,swamp milkweed,showy milkweed','Common|Swamp (Ice Ballet)|Butterfly Weed|Showy|Common Prairie'],
+['beebalm','Bee balm','Flowers','lam','flower','#4E7A3A','#C2367A',-8,2,null,null,100,18,1,'bee balm,monarda,bergamot,wild bergamot,spotted bee balm,horsemint','Jacob Cline|Lambada|Panorama Mix|Wild Bergamot|Spotted (Prairie)'],
+['poppy','Poppy','Flowers','pap','flower','#6E8F5A','#D83A2E',null,null,-6,null,90,8,0,'papaver,breadseed poppy,shirley poppy,iceland poppy,california poppy','Lauren\'s Grape|Hungarian Blue Breadseed|Shirley Mix|Iceland Mix|California'],
+['nicotiana','Flowering tobacco','Flowers','sol','flower','#4E7A3A','#EDEBD8',-8,2,null,null,90,12,0,'nicotiana,tobacco,jasmine tobacco,night scented tobacco','Night Scented|Lime Green|Sylvestris|Perfume Mix'],
+['chineselantern','Chinese lantern','Flowers','sol','flower','#4E7A3A','#E86A2A',-8,2,null,null,120,24,1,'japanese lantern,physalis alkekengi','Common|Gigantea'],
+['phacelia','Phacelia','Flowers','bor','flower','#4E7A3A','#8A7BD0',null,null,-2,null,60,8,0,'bee\'s friend,bees friend,lacy phacelia,phacelia tanacetifolia','Lacy (Bee\'s Friend)|California Bluebell'],
+['wildflower','Wildflower mix','Flowers','oth','flower','#4E7A3A','#D85A9A',null,null,-2,null,75,6,0,'wildflower mix,wildflowers,pollinator mix,meadow mix,wildflower seed','Perennial Mix|Pollinator Mix|Monarch Mix|Shade Mix'],
+['lotus','Lotus','Flowers','nel','flower','#3E7A5A','#F2A7C0',null,4,null,null,120,36,1,'nelumbo,water lotus,bowl lotus','Mini Bowl|Snow White|Red|Pink'],
+['marshmallow','Marshmallow','Herbs','mal','herb','#7A9A86','#F2D6E0',-8,2,null,null,120,24,1,'marsh mallow,althaea','Common'],
+['wheat','Wheat','Grains & cover crops','poa','spike','#8AA24A','#D8B456',null,null,-6,null,110,2,0,'spring wheat,winter wheat,hard red wheat','Glenn Hard Red Spring|Red Fife|Sonora White|Hard Red Winter'],
+['clover','Clover','Grains & cover crops','leg','herb','#4E8A3A','#EDEBD8',null,null,-4,null,60,2,0,'white clover,dutch clover,white dutch clover,crimson clover,red clover,microclover','White Dutch|Crimson|Medium Red|Microclover'],
+['buckwheat','Buckwheat','Grains & cover crops','pol','spike','#5E8A3A','#EDE4D8',null,null,2,null,70,3,0,'','Common|Japanese'],
+['oats','Oats','Grains & cover crops','poa','spike','#8AA24A','#D8C27A',null,null,-6,null,90,2,0,'oat,cover oats,hulless oats','Common|Hulless'],
+['winterrye','Winter rye','Grains & cover crops','poa','spike','#6E9A3A','#B8A05A',null,null,null,-4,240,2,0,'cereal rye,rye,winter rye','Common|Aroostook'],
 ];
 const CROPS = _C.map(r => ({
   k: r[0], n: r[1], cat: r[2], f: r[3], ic: r[4], c1: r[5], c2: r[6],
