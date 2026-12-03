@@ -51,9 +51,8 @@ select.pill{appearance:none;padding-right:30px;background-image:linear-gradient(
 .input,.field input,.field select{min-height:44px;padding:8px 12px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);font-size:16px;font-weight:600;color:var(--ink);width:100%}
 .row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1 1 120px}
 /* map */
-.mapbox{position:relative;margin:0 16px;border-radius:18px;overflow:auto;border:1px solid var(--line);background:var(--lawn);max-height:58vh;overscroll-behavior:contain}
-#map{display:block;width:100%;height:auto;touch-action:pan-x pan-y;user-select:none;-webkit-user-select:none}
-#map.grab{touch-action:none}
+.mapbox{position:relative;margin:0 16px;border-radius:18px;overflow:hidden;border:1px solid var(--line);background:var(--lawn);overscroll-behavior:contain}
+#map{display:block;width:100%;height:100%;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
 .mapctl{position:absolute;right:26px;display:flex;flex-direction:column;gap:6px;z-index:3}
 .mapctl button{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--panel);font-size:22px;font-weight:800;box-shadow:0 1px 4px rgb(0 0 0/.15)}
 .street{fill:var(--street)}.stxt{fill:#f2f2ea;font-weight:700;text-anchor:middle}
@@ -162,6 +161,12 @@ details.more summary{min-height:44px;display:flex;align-items:center;font-weight
 .fgroup>span{display:block;font-size:12px;font-weight:800;color:var(--mute);margin-bottom:5px;text-transform:uppercase;letter-spacing:.05em}
 .tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.tags i{font-style:normal;font-size:12px;font-weight:700;line-height:18px;padding:0 7px;border-radius:999px;background:var(--panel2);color:var(--mute);border:1px solid var(--line)}
 .bs.still{animation:none!important}
+.placebar{margin:0 16px;display:flex;flex-direction:column;padding:8px 14px;border-radius:18px 18px 0 0;background:var(--leaf);color:var(--leafInk)}.placebar b{font-size:16px}.placebar span{font-size:14px;opacity:.92}
+.npad{position:absolute;left:26px;bottom:10px;z-index:3;display:grid;grid-template-columns:repeat(3,44px);grid-template-rows:repeat(3,44px);gap:2px}
+.npad button{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);display:grid;place-items:center;box-shadow:0 1px 4px rgb(0 0 0/.15)}
+.npad button:nth-child(1){grid-column:2;grid-row:1}.npad button:nth-child(2){grid-column:1;grid-row:2}.npad button:nth-child(3){grid-column:3;grid-row:2}.npad button:nth-child(4){grid-column:2;grid-row:3}
+.mapctl button.done{width:auto;padding:0 20px;background:var(--leaf);color:var(--leafInk);border-color:var(--leaf);font-size:17px}
+.mapbox.placing{border-radius:0 0 18px 18px;border-color:var(--leaf);border-width:2px;border-top:0}
 </style>
 </head>
 <body>

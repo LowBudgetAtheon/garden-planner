@@ -289,11 +289,8 @@ function findItem(t, id) { return t === 'bed' ? bedOf(id) : yard().features.find
 function drawMap() {
   svg = $('#map'); if (!svg) return;
   const Y = yard(), W = N(Y.w, 50), D = N(Y.d, 100), V = vb();
-  svg.setAttribute('viewBox', V.join(' '));
-  svg.style.width = (UI.zoom * 100) + '%';
-  K = (svg.clientWidth || 360) / V[2];
+  if (!UI.cam) fitCam(); clampCam(); setViewBox();
   const LF = Math.max(1.2, 13 / K), SF = Math.max(1, 11.5 / K);
-  svg.classList.toggle('grab', !!(UI.sel && findItem(UI.sel.t, UI.sel.id) && !findItem(UI.sel.t, UI.sel.id).locked));
   const order = k => ({ area: 0, zone: 1, paving: 2, pond: 6.5, firepit: 3, carport: 5, building: 5, house: 5, landmark: 5.5, hedge: 6, fence: 7, tree: 8, door: 9 }[k] ?? 4);
   let h = `<defs><pattern id="hatch" width="1.2" height="1.2" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hatchl" x1="0" y1="0" x2="0" y2="1.2"/></pattern></defs>`;
   h += `<rect class="street" x="-6" y="-11" width="${W + 12}" height="7.6"/><text class="stxt" x="${W / 2}" y="-6.6" font-size="${Math.max(1.6, 13 / K)}">${esc(Y.street || 'Street')}</text><rect x="-6" y="-3.4" width="${W + 12}" height="2.2" fill="var(--pave)"/>`;
@@ -309,31 +306,68 @@ function drawMap() {
 }
 function svgPt(e) { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); }
 const snap = (v, s) => Math.round(v / s) * s;
+/* camera: what part of the yard is on screen (in feet) */
+function mapPx() { const r = svg.getBoundingClientRect(); return { l: r.left, t: r.top, w: r.width || 360, h: r.height || 300 }; }
+function maxCamW() { return (N(yard().w, 50) + 6) * 1.6; }
+function fitCam() { const V = vb(), m = mapPx(), asp = m.h / m.w; let cw = V[2], ch = cw * asp; if (ch < V[3]) { ch = V[3]; cw = ch / asp; } UI.cam = { x: V[0] + V[2] / 2 - cw / 2, y: V[1] + V[3] / 2 - ch / 2, w: cw }; }
+function clampCam() { const c = UI.cam, Y = yard(), W = N(Y.w, 50), D = N(Y.d, 100), m = mapPx(), ch = c.w * m.h / m.w;
+  c.w = Math.max(4, Math.min(maxCamW(), c.w));
+  const cx = Math.max(-8, Math.min(W + 8, c.x + c.w / 2)), cy = Math.max(-14, Math.min(D + 8, c.y + ch / 2)); c.x = cx - c.w / 2; c.y = cy - c.w * m.h / m.w / 2; }
+function setViewBox() { const c = UI.cam, m = mapPx(); K = m.w / c.w; svg.setAttribute('viewBox', [c.x, c.y, c.w, c.w * m.h / m.w].map(v => Math.round(v * 1000) / 1000).join(' ')); }
+let rafPending = false;
+function redrawSoon() { if (rafPending) return; rafPending = true; requestAnimationFrame(() => { rafPending = false; drawMap(); }); }
+function zoomAt(px, py, f) { const c = UI.cam, m = mapPx(), wx = c.x + (px - m.l) / m.w * c.w, wy = c.y + (py - m.t) / m.w * c.w;
+  const nw = Math.max(4, Math.min(maxCamW(), c.w * f)); c.w = nw; c.x = wx - (px - m.l) / m.w * nw; c.y = wy - (py - m.t) / m.w * nw; clampCam(); redrawSoon(); }
+function camCenter() { const c = UI.cam, m = mapPx(); return [c.x + c.w / 2, c.y + c.w * m.h / m.w / 2]; }
+function showItem(it) {
+  if (!it || !svg) return; const c = UI.cam || (fitCam(), UI.cam), m = mapPx(), ch = c.w * m.h / m.w;
+  const x = N(it.x) + (it.kind === 'tree' || it.kind === 'door' ? 0 : N(it.w) / 2), y = N(it.y) + (it.kind === 'tree' || it.kind === 'door' ? 0 : N(it.h) / 2);
+  if (x < c.x + 2 || x > c.x + c.w - 2 || y < c.y + 2 || y > c.y + ch - 2) { c.x = x - c.w / 2; c.y = y - ch / 2; clampCam(); }
+}
+const ptrs = new Map(); let pinch = null, gestureDirty = false;
+function startPinch() {
+  const [a, b] = [...ptrs.values()], m = mapPx(), c = UI.cam, mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+  pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, w0: c.w, wx: c.x + (mx - m.l) / m.w * c.w, wy: c.y + (my - m.t) / m.w * c.w };
+  if (drag && drag.moved && (drag.mode === 'm' || drag.mode === 'h')) gestureDirty = true;
+  drag = null;
+}
 function onMapDown(e) {
-  if (!svg) return;
+  if (!svg) return; e.preventDefault();
+  try { svg.setPointerCapture(e.pointerId); } catch (x) {}
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (ptrs.size === 2) { startPinch(); return; }
+  if (ptrs.size > 2 || pinch) return;
   const hnd = e.target.closest('[data-h]'), g = e.target.closest('.it'), pt = svgPt(e);
-  if (hnd && UI.sel) {
-    const it = findItem(UI.sel.t, UI.sel.id); if (!it || it.locked) return;
-    drag = { mode: 'h', h: hnd.dataset.h, t: UI.sel.t, id: UI.sel.id, o: clone(it), moved: false };
-    svg.setPointerCapture(e.pointerId); e.preventDefault(); return;
-  }
-  if (g) {
-    const t = g.dataset.t, id = g.dataset.id, it = findItem(t, id);
-    if (selIs(t, id) && it && !it.locked) { drag = { mode: 'm', t, id, sx: pt.x, sy: pt.y, o: clone(it), moved: false }; svg.setPointerCapture(e.pointerId); e.preventDefault(); return; }
-    drag = { mode: 'tap', t, id, sx: e.clientX, sy: e.clientY }; return;
-  }
-  drag = { mode: 'none', sx: e.clientX, sy: e.clientY };
+  if (hnd && UI.sel) { const it = findItem(UI.sel.t, UI.sel.id); if (it && !it.locked) { drag = { mode: 'h', h: hnd.dataset.h, t: UI.sel.t, id: UI.sel.id, o: clone(it), moved: false }; return; } }
+  const P = UI.placing && findItem(UI.placing.t, UI.placing.id);
+  if (P && !P.locked) { drag = { mode: 'm', t: UI.placing.t, id: UI.placing.id, sx: pt.x, sy: pt.y, px: e.clientX, py: e.clientY, o: clone(P), moved: false }; return; }
+  if (g && selIs(g.dataset.t, g.dataset.id)) { const it = findItem(g.dataset.t, g.dataset.id); if (it && !it.locked) { drag = { mode: 'm', t: g.dataset.t, id: g.dataset.id, sx: pt.x, sy: pt.y, px: e.clientX, py: e.clientY, o: clone(it), moved: false }; return; } }
+  drag = { mode: 'pan', t: g && g.dataset.t, id: g && g.dataset.id, px: e.clientX, py: e.clientY, cam0: { ...UI.cam }, moved: false };
 }
 function applyTo(t, id, fn) {
   if (t === 'bed') { const i = S.beds.findIndex(b => b.id === id); if (i >= 0) { S.beds[i] = { ...S.beds[i] }; fn(S.beds[i]); } }
   else { const Y = clone(yard()); const f = Y.features.find(q => q.id === id); if (f) { fn(f); putYard(Y); } }
 }
+function moveItem(t, id, o, dx, dy) {
+  applyTo(t, id, it => { it.x = Math.round(snap(N(o.x) + dx, .25) * 100) / 100; it.y = Math.round(snap(N(o.y) + dy, .25) * 100) / 100; if (it.kind === 'fence') { it.x2 = N(o.x2) + (it.x - N(o.x)); it.y2 = N(o.y2) + (it.y - N(o.y)); } });
+}
 function onMapMove(e) {
-  if (!drag || drag.mode === 'tap' || drag.mode === 'none') return;
+  if (!ptrs.has(e.pointerId)) return;
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch) {
+    if (ptrs.size < 2) return; const [a, b] = [...ptrs.values()], m = mapPx(), c = UI.cam, mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    c.w = Math.max(4, Math.min(maxCamW(), pinch.w0 * pinch.d0 / (Math.hypot(a.x - b.x, a.y - b.y) || 1)));
+    c.x = pinch.wx - (mx - m.l) / m.w * c.w; c.y = pinch.wy - (my - m.t) / m.w * c.w; clampCam(); redrawSoon(); return;
+  }
+  if (!drag) return;
+  if (drag.mode === 'pan') {
+    const dx = e.clientX - drag.px, dy = e.clientY - drag.py; if (!drag.moved && Math.hypot(dx, dy) < 8) return; drag.moved = true;
+    UI.cam.x = drag.cam0.x - dx / K; UI.cam.y = drag.cam0.y - dy / K; clampCam(); setViewBox(); return;
+  }
   const pt = svgPt(e), o = drag.o;
   if (drag.mode === 'm') {
-    const dx = pt.x - drag.sx, dy = pt.y - drag.sy; if (!drag.moved && Math.hypot(dx, dy) < .3) return; drag.moved = true;
-    applyTo(drag.t, drag.id, it => { it.x = r1(snap(N(o.x) + dx, .25) * 100) / 100; it.y = r1(snap(N(o.y) + dy, .25) * 100) / 100; if (it.kind === 'fence') { it.x2 = N(o.x2) + (it.x - N(o.x)); it.y2 = N(o.y2) + (it.y - N(o.y)); } });
+    if (!drag.moved && Math.hypot(e.clientX - drag.px, e.clientY - drag.py) < 6) return; drag.moved = true;
+    moveItem(drag.t, drag.id, o, pt.x - drag.sx, pt.y - drag.sy);
   } else {
     drag.moved = true;
     applyTo(drag.t, drag.id, it => {
@@ -353,16 +387,33 @@ function onMapMove(e) {
       }
     });
   }
-  drawMap();
+  redrawSoon();
 }
 function onMapUp(e) {
-  if (!drag) return; const d = drag; drag = null;
-  if (d.mode === 'tap') { if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 8) { UI.sel = { t: d.t, id: d.id }; UI.more = false; UI.confirm = null; render(); } return; }
-  if (d.mode === 'none') { if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 8 && UI.sel) { UI.sel = null; render(); } return; }
+  ptrs.delete(e.pointerId);
+  if (pinch) { if (ptrs.size < 2) { pinch = null; drag = null; ptrs.clear(); if (gestureDirty) { gestureDirty = false; commit(); } else drawMap(); } return; }
+  if (!drag) return; const d = drag; drag = null; ptrs.clear();
+  if (d.mode === 'pan') {
+    if (d.moved) { drawMap(); return; }
+    if (UI.placing) return;
+    if (d.t) { UI.sel = { t: d.t, id: d.id }; UI.more = false; UI.confirm = null; render(); }
+    else if (UI.sel) { UI.sel = null; render(); }
+    return;
+  }
   if (d.moved) commit(); else drawMap();
 }
+function onWheel(e) { e.preventDefault(); zoomAt(e.clientX, e.clientY, Math.exp((e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY) * .0015)); }
 
 /* ---------------- views ---------------- */
+function mapHeight() { const V = vb(); return `clamp(340px, calc((min(100vw, 560px) - 32px) * ${(V[3] / V[2]).toFixed(3)}), 62vh)`; }
+function placingBar() { if (!UI.placing) return ''; const it = findItem(UI.placing.t, UI.placing.id); if (!it) { UI.placing = null; return ''; }
+  return `<div class="placebar" role="status"><b>Placing ${esc(it.name || it.label || 'item')}</b><span>Drag anywhere on the map to move it. Pinch to zoom.</span></div>`; }
+function placingPad() {
+  const it = findItem(UI.placing.t, UI.placing.id), rot = it && UI.placing.t === 'bed' && isBed(it) && !isRound(it);
+  const arrow = (dx, dy, lab, d) => `<button data-act="nudgeit" data-dx="${dx}" data-dy="${dy}" aria-label="Nudge ${lab} 3 inches"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg></button>`;
+  return `<div class="npad">${arrow(0, -1, 'up', 'M6 15l6-6 6 6')}${arrow(-1, 0, 'left', 'M15 6l-6 6 6 6')}${arrow(1, 0, 'right', 'M9 6l6 6-6 6')}${arrow(0, 1, 'down', 'M6 9l6 6 6-6')}</div>
+  <div class="mapctl" style="bottom:10px;flex-direction:row">${rot ? '<button data-act="rotit" aria-label="Turn 90 degrees" style="font-size:20px">⟳</button>' : ''}<button data-act="placedone" class="done">Done</button></div>`;
+}
 const viewTitle = () => ({ back: 'Backyard', front: 'Front yard', all: 'Whole yard' }[UI.view]);
 function yearSelect(id) {
   const ys = new Set([THIS_Y - 1, THIS_Y, THIS_Y + 1, +UI.year]); S.plantings.forEach(p => Number.isFinite(+p.year) && ys.add(+p.year));
@@ -374,9 +425,9 @@ function yardView() {
   const st = sett();
   return `<div class="wrap"><header class="top"><div><h1>${viewTitle()}</h1><p class="sub">${esc(UI.year)} plan · zone ${esc(zone())} · last frost ${fmt(md(UI.year, st.lastFrost))}</p></div>${yearSelect('yearY')}</header>
   <div class="chips" role="tablist" aria-label="Map view">${[['back', 'Backyard'], ['front', 'Front yard'], ['all', 'Whole yard']].map(([k, l]) => `<button class="chip" role="tab" aria-selected="${UI.view === k}" data-act="view" data-v="${k}">${l}</button>`).join('')}<button class="chip" aria-pressed="${UI.sun}" data-act="sun">Sun &amp; shade</button></div>
-  <div style="position:relative"><div class="mapbox" id="mapbox"><svg id="map" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Map of the yard"></svg></div>
-  <div class="mapctl" style="top:10px"><button data-act="zin" aria-label="Zoom in">+</button><button data-act="zout" aria-label="Zoom out"${UI.zoom <= 1 ? ' disabled' : ''}>−</button></div>
-  <div class="mapctl" style="bottom:10px"><button data-act="addmenu" aria-label="Add to the map" style="background:var(--leaf);color:var(--leafInk);border-color:var(--leaf)">＋</button></div></div>
+  ${placingBar()}<div style="position:relative"><div class="mapbox${UI.placing ? ' placing' : ''}" id="mapbox" style="height:${mapHeight()}"><svg id="map" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Map of the yard. Drag to move around, pinch to zoom."></svg></div>
+  <div class="mapctl" style="top:10px"><button data-act="zin" aria-label="Zoom in">+</button><button data-act="zout" aria-label="Zoom out">−</button><button data-act="zfit" aria-label="Show the whole view" style="font-size:18px">⤢</button></div>
+  ${UI.placing ? placingPad() : `<div class="mapctl" style="bottom:10px"><button data-act="addmenu" aria-label="Add to the map" style="background:var(--leaf);color:var(--leafInk);border-color:var(--leaf)">＋</button></div>`}</div>
   <section class="sheet" aria-label="Details">${sheetBody()}</section></div>`;
 }
 function sheetBody() {
@@ -395,7 +446,7 @@ function sheetBody() {
   <div class="pchips">${ps.map(p => `<button class="pchip" style="--c:${info(p).color}" data-act="plant" data-id="${esc(p.id)}">${icon(info(p).c, 26)}${esc(info(p).label)}</button>`).join('') || '<span class="note">Nothing planned yet</span>'}</div>`;
   if (b.type === 'bag') h += `<div class="sizes" role="radiogroup" aria-label="Bag size">${BAGS.map(([g]) => `<button class="vchip" role="radio" aria-pressed="${N(b.gal, 5) === g}" aria-checked="${N(b.gal, 5) === g}" data-act="gal" data-g="${g}">${g} gal</button>`).join('')}</div>`;
   if (b.type === 'pot') h += `<div class="row" style="align-items:center;margin-top:4px"><span style="flex:0 0 auto;font-weight:800">Pot size</span><button class="btn icon" data-act="potsz" data-d="-1" aria-label="Smaller">−</button><b style="flex:0 0 auto;font-size:20px">${Math.round(N(b.w) * 12)} in</b><button class="btn icon" data-act="potsz" data-d="1" aria-label="Bigger">+</button></div>`;
-  h += `<div class="actions">${isBed(b) ? `<button class="btn primary" data-act="planner">Plan squares</button><button class="btn" data-act="size">Size</button>` : `<button class="btn primary" data-act="addplant">Add plant</button><button class="btn" data-act="dup">Add another</button>`}</div>`;
+  h += `<div class="actions">${isBed(b) ? `<button class="btn primary" data-act="planner">Plan squares</button><button class="btn" data-act="size">Size</button>` : `<button class="btn primary" data-act="addplant">Add plant</button><button class="btn" data-act="dup">Add another</button>`}${b.locked ? '' : '<button class="btn" data-act="place">Move</button>'}</div>`;
   if (isRound(b)) h += bedIdeasHTML(b);
   else h += `<p class="note" style="margin-top:10px">Ideas for this bed are in Plan squares.</p>`;
   h += `<details class="more"${UI.more ? ' open' : ''}><summary data-act="moretoggle">More options</summary>
@@ -416,7 +467,7 @@ function featSheet(f) {
   ${k === 'zone' ? `<label class="field" style="margin-top:8px">Light<select data-ff="sun">${[['full', 'Full sun'], ['part', 'Part sun'], ['shade', 'Shade']].map(([a, b]) => `<option value="${a}"${f.sun === a ? ' selected' : ''}>${b}</option>`).join('')}</select></label>` : ''}
   ${size ? `<div class="row" style="margin-top:8px">${size}</div>` : ''}
   <label style="display:flex;align-items:center;gap:10px;min-height:44px;margin-top:4px"><input type="checkbox" data-ff="locked"${f.locked ? ' checked' : ''} style="width:22px;height:22px"> Lock in place (taps go through to what's underneath)</label>
-  <div class="actions">${f.locked ? '' : `<button class="btn danger" data-act="delfeat">${UI.confirm === 'delfeat' ? 'Tap again to delete' : 'Delete'}</button>`}<button class="btn" data-act="deselect">Done</button></div>`;
+  <div class="actions">${f.locked ? '' : `<button class="btn" data-act="place">Move</button><button class="btn danger" data-act="delfeat">${UI.confirm === 'delfeat' ? 'Tap again to delete' : 'Delete'}</button>`}<button class="btn" data-act="deselect">Done</button></div>`;
 }
 
 /* calendar */
@@ -1121,7 +1172,7 @@ function render() {
   const view = UI.tab === 'yard' ? yardView() : UI.tab === 'calendar' ? calendarView() : UI.tab === 'plants' ? plantsView() : settingsView();
   app.innerHTML = view;
   document.querySelectorAll('.tabs button').forEach(b => { if (b.dataset.tab === UI.tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
-  if (UI.tab === 'yard') { drawMap(); const mb = $('#mapbox'); if (mb && !mb.__bound) { svg.addEventListener('pointerdown', onMapDown); svg.addEventListener('pointermove', onMapMove); svg.addEventListener('pointerup', onMapUp); svg.addEventListener('pointercancel', () => { drag = null; drawMap(); }); mb.__bound = true; } }
+  if (UI.tab === 'yard') { drawMap(); const mb = $('#mapbox'); if (mb && !mb.__bound) { svg.addEventListener('pointerdown', onMapDown); svg.addEventListener('pointermove', onMapMove); svg.addEventListener('pointerup', onMapUp); svg.addEventListener('pointercancel', e => { ptrs.delete(e.pointerId); pinch = null; if (drag && drag.moved && drag.mode !== 'pan') { drag = null; commit(); } else { drag = null; drawMap(); } }); svg.addEventListener('wheel', onWheel, { passive: false }); mb.__bound = true; } }
   renderOv(); renderBS();
 }
 function renderOv() {
@@ -1148,14 +1199,14 @@ function updateList(id, html) { const el = document.getElementById(id); if (el) 
 
 /* ---------------- actions ---------------- */
 function newBed(k) {
-  const V = vb(), cx = r1(V[0] + V[2] / 2), cy = r1(V[1] + V[3] / 2);
+  const [cx, cy] = UI.cam && svg ? camCenter().map(v => Math.round(v * 4) / 4) : [r1(vb()[0] + vb()[2] / 2), r1(vb()[1] + vb()[3] / 2)];
   const map = { raised: [8, 2, true], ground: [3, 6, false], movable: [2, 4, false] };
   if (k === 'bag') return { id: rid(), name: 'Grow bag', type: 'bag', gal: 5, x: cx - .5, y: cy - .5, w: 1, h: 1, notes: '' };
   if (k === 'pot') return { id: rid(), name: 'Pot', type: 'pot', x: cx - .6, y: cy - .6, w: 1.25, h: 1.25, notes: '' };
   const [w, h, round] = map[k]; return { id: rid(), name: TYPE[k], type: k, x: cx - w / 2, y: cy - h / 2, w, h, round, notes: '' };
 }
 function addFeature(k) {
-  const V = vb(), cx = r1(V[0] + V[2] / 2), cy = r1(V[1] + V[3] / 2), Y = clone(yard());
+  const [cx, cy] = UI.cam && svg ? camCenter().map(v => Math.round(v * 4) / 4) : [r1(vb()[0] + vb()[2] / 2), r1(vb()[1] + vb()[3] / 2)], Y = clone(yard());
   const f = { id: rid(), kind: k, label: { trellis: 'Trellis', zone: 'Full sun', tree: 'Tree', landmark: 'Water spigot', area: 'Yard section', paving: 'Path', building: 'Shed', carport: 'Carport', hedge: 'Bushes', fence: 'Fence', pond: 'Pond', firepit: 'Fire pit', door: 'Door' }[k] || '', x: cx - 2, y: cy - 2, w: 4, h: 4 };
   const SZ = { area: [12, 10], paving: [3, 10], building: [8, 8], carport: [12, 10], hedge: [6, 2], pond: [6, 4], zone: [10, 8], trellis: [8, .6], landmark: [1.5, 1.5] }[k];
   if (SZ) { f.w = SZ[0]; f.h = SZ[1]; f.x = cx - SZ[0] / 2; f.y = cy - SZ[1] / 2; }
@@ -1210,24 +1261,29 @@ window.__gpSaved = ok => { const n = $('#bkNote'); if (n) n.textContent = ok ? '
 
 document.addEventListener('click', e => {
   const tb = e.target.closest('.tabs button');
-  if (tb) { UI.tab = tb.dataset.tab; UI.confirm = null; window.scrollTo(0, 0); render(); return; }
+  if (tb) { UI.tab = tb.dataset.tab; UI.confirm = null; UI.placing = null; window.scrollTo(0, 0); render(); return; }
   const el = e.target.closest('[data-act]'); if (!el) return;
   const a = el.dataset.act, d = el.dataset;
   if (a !== UI.confirm && !['moretoggle'].includes(a)) { /* confirmations reset on other actions */ }
   const sel = UI.sel && findItem(UI.sel.t, UI.sel.id);
   switch (a) {
-    case 'view': UI.view = d.v; UI.zoom = 1; render(); break;
+    case 'view': UI.view = d.v; UI.cam = null; render(); break;
     case 'sun': UI.sun = !UI.sun; render(); break;
-    case 'zin': UI.zoom = Math.min(4, UI.zoom + .5); render(); break;
-    case 'zout': UI.zoom = Math.max(1, UI.zoom - .5); render(); break;
+    case 'zin': case 'zout': { if (!svg || !UI.cam) break; const m = mapPx(); zoomAt(m.l + m.w / 2, m.t + m.h / 2, a === 'zin' ? 1 / 1.5 : 1.5); break; }
+    case 'zfit': UI.cam = null; drawMap(); break;
+    case 'place': if (sel && !sel.locked) { UI.placing = { ...UI.sel }; showItem(sel); render(); } break;
+    case 'placedone': UI.placing = null; render(); break;
+    case 'nudgeit': { const P = UI.placing && findItem(UI.placing.t, UI.placing.id); if (P) { moveItem(UI.placing.t, UI.placing.id, P, +d.dx * .25, +d.dy * .25); save(); drawMap(); } break; }
+    case 'rotit': { const P = UI.placing; if (P) { applyTo('bed', P.id, it => { const cx = N(it.x) + N(it.w) / 2, cy = N(it.y) + N(it.h) / 2; [it.w, it.h] = [it.h, it.w]; it.x = cx - N(it.w) / 2; it.y = cy - N(it.h) / 2; }); save(); drawMap(); } break; }
     case 'addmenu': UI.bs = 'add'; renderBS(); break;
     case 'bsclose': UI.bs = null; UI.pick = null; renderBS(); break;
     case 'add': {
       if (['raised', 'ground', 'movable', 'bag', 'pot'].includes(d.k)) { const b = newBed(d.k); S.beds.push(b); UI.sel = { t: 'bed', id: b.id }; }
       else { const f = addFeature(d.k); UI.sel = { t: 'feat', id: f.id }; }
+      UI.placing = { ...UI.sel };
       UI.bs = null; UI.tab = 'yard'; commit(); break; }
-    case 'select': UI.sel = { t: 'bed', id: d.id }; UI.more = false; render(); break;
-    case 'deselect': UI.sel = null; render(); break;
+    case 'select': UI.sel = { t: 'bed', id: d.id }; UI.more = false; showItem(bedOf(d.id)); render(); window.scrollTo({ top: 0, behavior: 'smooth' }); break;
+    case 'deselect': UI.sel = null; UI.placing = null; render(); break;
     case 'moretoggle': e.preventDefault(); UI.more = !UI.more; render(); break;
     case 'gal': if (sel) { const s = BAGS.find(q => q[0] === +d.g); const r0 = N(sel.w) / 2, cx = N(sel.x) + r0, cy = N(sel.y) + r0; applyTo('bed', sel.id, it => { it.gal = s[0]; it.w = it.h = s[1] / 12; it.x = cx - it.w / 2; it.y = cy - it.w / 2; }); commit(); } break;
     case 'potsz': if (sel) { const r0 = N(sel.w) / 2, cx = N(sel.x) + r0, cy = N(sel.y) + r0, inch = Math.max(4, Math.min(48, Math.round(N(sel.w) * 12) + (+d.d))); applyTo('bed', sel.id, it => { it.w = it.h = inch / 12; it.x = cx - it.w / 2; it.y = cy - it.w / 2; }); commit(); } break;
@@ -1343,6 +1399,7 @@ window.addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(()
 window.gpBack = () => {
   if (UI.bs) { UI.bs = null; UI.pick = null; renderBS(); return true; }
   if (UI.ov) { const o = UI.ov; UI.ov = null; UI.confirm = null; if (o.t === 'plant' && UI.tab === 'yard' && UI.sel) {} render(); return true; }
+  if (UI.placing) { UI.placing = null; render(); return true; }
   if (UI.sel) { UI.sel = null; render(); return true; }
   if (UI.tab !== 'yard') { UI.tab = 'yard'; render(); return true; }
   return false;
