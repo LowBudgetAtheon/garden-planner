@@ -294,7 +294,7 @@ function drawMap() {
   K = (svg.clientWidth || 360) / V[2];
   const LF = Math.max(1.2, 13 / K), SF = Math.max(1, 11.5 / K);
   svg.classList.toggle('grab', !!(UI.sel && findItem(UI.sel.t, UI.sel.id) && !findItem(UI.sel.t, UI.sel.id).locked));
-  const order = k => ({ area: 0, zone: 1, paving: 2, pond: 3, firepit: 3, carport: 5, building: 5, house: 5, landmark: 5.5, hedge: 6, fence: 7, tree: 8, door: 9 }[k] ?? 4);
+  const order = k => ({ area: 0, zone: 1, paving: 2, pond: 6.5, firepit: 3, carport: 5, building: 5, house: 5, landmark: 5.5, hedge: 6, fence: 7, tree: 8, door: 9 }[k] ?? 4);
   let h = `<defs><pattern id="hatch" width="1.2" height="1.2" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hatchl" x1="0" y1="0" x2="0" y2="1.2"/></pattern></defs>`;
   h += `<rect class="street" x="-6" y="-11" width="${W + 12}" height="7.6"/><text class="stxt" x="${W / 2}" y="-6.6" font-size="${Math.max(1.6, 13 / K)}">${esc(Y.street || 'Street')}</text><rect x="-6" y="-3.4" width="${W + 12}" height="2.2" fill="var(--pave)"/>`;
   h += `<rect class="lot" x="0" y="0" width="${W}" height="${D}"/>`;
@@ -1095,6 +1095,26 @@ function filterBar(w) {
   return h;
 }
 
+
+/* one-time yard fix (Dec 2026): back line 5 ft behind the garage, 7 ft pond, brush along the fence behind it */
+function migrateYard() {
+  const Y = S.yard; if (!Y || !Array.isArray(Y.features) || N(Y.rev) >= 2) return false;
+  const g = Y.features.find(f => f.kind === 'building' && /garage/i.test(f.label || ''));
+  if (!g) return false;
+  const D = Math.round((N(g.y) + N(g.h) + 5) * 100) / 100, dia = 7;
+  Y.rev = 2; if (N(Y.d) <= D) return true;
+  Y.d = D;
+  for (const f of Y.features) if ((f.kind === 'area' || f.kind === 'zone') && N(f.y) + N(f.h) > D) f.h = Math.max(.5, D - N(f.y));
+  const pond = Y.features.find(f => f.kind === 'pond'), top = D - 3 - dia, cx = pond ? Math.min(N(pond.x) + N(pond.w) / 2 - 1, 11.5) : 11.5;
+  if (pond && N(pond.y) + N(pond.h) > D - 2) { pond.x = cx - dia / 2; pond.y = top; pond.w = pond.h = dia; }
+  const brush = Y.features.find(f => f.kind === 'hedge' && /brush/i.test(f.label || '') && Array.isArray(f.pts));
+  if (brush) {
+    const bot = top + dia, band = bot - 1.3, l = cx - dia / 2, r = cx + dia / 2, x0 = N(brush.x), y0 = N(brush.y);
+    const P = [[0.5, 56.5], [3, 57], [4, 61.5], [3, 70], [3.5, 76], [4.5, band + 0.4], [l + 1, band], [cx, band - 0.2], [r - 0.5, band + 0.1], [r + 2, bot + 0.1], [r + 6, bot + 0.4], [26, bot + 0.2], [31, bot + 0.6], [35, D - 2.4], [37.6, D - 1.4], [37.8, D], [0, D], [0, 60]];
+    if (y0 < 70 && y0 + N(brush.h) > D) { brush.pts = P.map(([x, y]) => [x - x0, y - y0]); brush.h = D - y0; brush.lx = 31.5 - x0; brush.ly = (bot + D) / 2 - y0 - 0.3; }
+  }
+  return true;
+}
 /* ---------------- render ---------------- */
 function render() {
   const app = $('#app');
@@ -1332,7 +1352,7 @@ window.gpBack = () => {
 applyTheme();
 (async () => {
   if (!load()) { try { const r = await fetch('seed.json'); if (r.ok) { importAll(await r.json()); save(); } } catch (e) {} }
-  { let ch = migrateSeeds(); for (const p of S.plantings) if (p.perennial === undefined && cropOf(p).per) { p.perennial = true; ch = true; } if (ch) save(); }
+  { let ch = migrateSeeds(); if (migrateYard()) ch = true; for (const p of S.plantings) if (p.perennial === undefined && cropOf(p).per) { p.perennial = true; ch = true; } if (ch) save(); }
   render();
   requestAnimationFrame(() => { if (UI.tab === 'yard' && svg && svg.clientWidth !== lastW) drawMap(); });
 })();
