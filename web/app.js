@@ -469,7 +469,7 @@ function catChips(cur, act) { return ['All', ...CAT_ORDER, 'Mine'].map(c => `<bu
 function plantsView() {
   return `<div class="wrap"><header class="top"><div><h1>Plants</h1><p class="sub">${CROPS.length} plants · tap one for varieties and timing</p></div><div style="display:flex;gap:6px"><button class="btn small" data-act="impopen">Import</button><button class="btn small green" data-act="newcrop">＋ Your own</button></div></header>
   <div style="padding:4px 16px 0"><input class="input" id="psearch" type="search" placeholder="Search: tomato, garlic, ‘Sungold’…" value="${esc(UI.q)}" aria-label="Search plants"></div>
-  <div class="chips">${catChips(UI.cat, 'cat')}</div><div id="plist">${cropRows(filteredCrops(UI.q, UI.cat), 'crop')}</div></div>`;
+  <div class="chips">${catChips(UI.cat, 'cat')}</div><div style="padding:0 16px">${filterBar('pl')}</div><div id="plist">${cropListHTML('pl', 'crop')}</div></div>`;
 }
 
 /* settings */
@@ -606,7 +606,7 @@ function pickerBS() {
     <button class="btn primary" data-act="pickadd" style="width:100%;margin-top:12px">Add to ${esc(b ? b.name : 'bed')}</button>`, 'Choose a variety');
   }
   return bsWrap(`<h2 style="font-size:22px">Add a plant</h2><input class="input" id="pkq" type="search" placeholder="Search plants or varieties" value="${esc(P.q || '')}" style="margin-top:8px" aria-label="Search plants">
-  <div class="chips" style="padding:8px 0">${catChips(P.cat || 'All', 'pickcat')}</div><div id="pklist" style="margin:0 -16px">${cropRows(filteredCrops(P.q || '', P.cat || 'All'), 'pickcrop')}</div>
+  <div class="chips" style="padding:8px 0">${catChips(P.cat || 'All', 'pickcat')}</div>${filterBar('pick')}<div id="pklist" style="margin:0 -16px">${cropListHTML('pick', 'pickcrop')}</div>
   <button class="btn" data-act="newcrop" style="width:100%;margin-top:12px">Not listed? Add your own plant</button>`, 'Add a plant');
 }
 function bedPickBS() {
@@ -735,7 +735,7 @@ function cropFit(c, X) {
   if (X.here.some(r => r.cat === 'Fruiting veg' || r.f === 'cuc') && (BEE.has(c.k) || GUARD.has(c.k)) && !X.here.some(r => BEE.has(r.k) || GUARD.has(r.k))) { s += 1; why.push(BEE.has(c.k) ? 'brings in bees' : 'helps keep pests off'); }
   const mine = myVarieties(c.k); if (mine.length) { s += 1; why.push(`you have ‘${mine[0]}’`); }
   if (COMMON.has(c.k)) s += .4;
-  return { s, why: [...new Set(why)] };
+  return { s, why: [...new Set(why)], good: goodW.size > 0 };
 }
 function bedIdeas(b) {
   const X = bedCtx(b), y = +UI.year, notes = [];
@@ -1038,6 +1038,63 @@ function migrateSeeds() { let ch = false;
 function seedLine(s) { return [has(s.dtm) && s.dtm + ' days', has(s.sp) && s.sp + ' in apart', has(s.indoor) && 'start ' + s.indoor + ' wk early', s.source, s.year, s.qty, s.notes].filter(Boolean).join(' · '); }
 function linkSeed(p) { const c = cropByKey(p.crop); if (!c || !p.crop) return; const v = (p.variety || '').toLowerCase(); const s = v && S.seeds.find(x => !x.custom && seedKey(x) === p.crop && (x.variety || '').toLowerCase() === v); if (s) p.seedId = s.id; else if (p.seedId && !S.seeds.find(x => x.id === p.seedId && x.custom)) delete p.seedId; }
 
+
+/* ---------------- plant list filters & sorting ---------------- */
+const CHEV = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true" style="color:var(--mute);flex:none"><path d="M9 6l6 6-6 6"/></svg>';
+const habitOf = c => CLIMB.has(c.k) ? 'climb' : SPRAWL.has(c.k) ? 'sprawl' : 'upright';
+const seasonOf = c => c.per ? 'per' : (c.sf != null || (c.t ?? c.s ?? 99) <= 0) ? 'cool' : 'warm';
+const FGROUPS = [['habit', 'Growth', [['climb', 'Vining / climbing'], ['sprawl', 'Sprawling'], ['upright', 'Upright / bushy']]],
+  ['life', 'Life cycle', [['annual', 'Annual'], ['per', 'Perennial']]], ['season', 'Season', [['cool', 'Cool season'], ['warm', 'Warm season']]],
+  ['light', 'Light', [['shade', 'Handles shade'], ['sun', 'Needs full sun']]]];
+const FFLAGS = [['fit', 'Fits here'], ['good', 'Good with neighbors'], ['mine', 'I have seeds'], ['bee', 'Good for bees']];
+const SORTS = { fit: 'Best fit', az: 'A–Z by group', fast: 'Fastest harvest', small: 'Least space' };
+function listSt(w) { if (w === 'pick') return UI.pick; UI.pl = UI.pl || { f: {}, sort: 'az', open: false }; return UI.pl; }
+function cropItems(w) {
+  const st = listSt(w), q = w === 'pick' ? (st.q || '') : UI.q, cat = w === 'pick' ? (st.cat || 'All') : UI.cat;
+  const b = w === 'pick' && st.bedId ? bedOf(st.bedId) : null, X = b ? bedCtx(b) : null, F = st.f || {};
+  const fitOf = c => { if (!X || c.custom) return null; let f = cropFit(c, X); if (!f) { f = { s: 0, why: [] }; if (isRound(X.b) && minGal(c) > X.gal) f.no = minGal(c) >= 999 ? 'needs the ground' : `needs ${minGal(c)}+ gal`; } return f; };
+  const qq = deacc(q).trim().toLowerCase(), re = qq ? new RegExp('(^|[^a-z])' + qq.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) : null;
+  const rel = c => !re ? 1 : re.test(deacc(c.n).toLowerCase()) ? 3 : re.test(deacc(c.a).toLowerCase()) ? 2 : [...c.v, ...myVarieties(c.k)].some(v => re.test(deacc(v).toLowerCase())) ? 1 : 0;
+  let items = filteredCrops(q, cat).map(c => ({ c, r: rel(c), fit: fitOf(c) })).filter(it => it.r > 0);
+  items = items.filter(({ c, fit }) => (!F.habit || habitOf(c) === F.habit) && (!F.life || (F.life === 'per' ? c.per : !c.per))
+    && (!F.season || seasonOf(c) === F.season) && (!F.light || (F.light === 'shade' ? SHADEOK.has(c.k) : FULLSUN.has(c.k)))
+    && (!F.fit || !fit || !fit.no) && (!F.good || (fit && fit.good)) && (!F.mine || c.custom || myVarieties(c.k).length || seedsOf(c.k).length) && (!F.bee || BEE.has(c.k)));
+  const sort = st.sort || (X ? 'fit' : 'az');
+  if (sort === 'fit' && X) items.sort((a, z) => ((a.fit && a.fit.no ? 1 : 0) - (z.fit && z.fit.no ? 1 : 0)) || ((z.fit ? z.fit.s : 0) - (a.fit ? a.fit.s : 0)) || a.c.n.localeCompare(z.c.n));
+  else if (sort === 'fast') items.sort((a, z) => (a.c.per ? 9999 : N(a.c.d, 999)) - (z.c.per ? 9999 : N(z.c.d, 999)));
+  else if (sort === 'small') items.sort((a, z) => (N(a.c.sp, 12) - N(z.c.sp, 12)) || (minGal(a.c) - minGal(z.c)));
+  if (re) items.sort((a, z) => z.r - a.r);
+  return { items, X, sort, grouped: !re && (sort === 'az' || (sort === 'fit' && !X)) };
+}
+function traitTags(c, X) { const t = [], h = habitOf(c); if (h === 'climb') t.push('Climbs'); else if (h === 'sprawl') t.push('Sprawls');
+  t.push(c.per ? 'Perennial' : 'Annual'); if (!c.per) t.push(seasonOf(c) === 'cool' ? 'Cool season' : 'Warm season');
+  if (SHADEOK.has(c.k)) t.push('Shade OK'); if (X && isRound(X.b) && minGal(c) < 999) t.push(minGal(c) + ' gal+'); if (BEE.has(c.k)) t.push('Bees'); return t; }
+function itemRow(it, act, X, sort) {
+  const { c, fit } = it; let sub = cropSub(c), warn = false;
+  if (sort === 'fast' && !c.per) sub = `About ${c.d} days to harvest`;
+  else if (sort === 'small') sub = `${c.sp >= 36 ? Math.round(c.sp / 12) + ' ft' : c.sp + ' in'} apart${X && isRound(X.b) ? ` · needs ${minGal(c) >= 999 ? 'the ground' : minGal(c) + '+ gal'}` : ''}`;
+  else if (X && fit) { if (fit.no) { sub = 'Not ideal: ' + fit.no; warn = true; } else if (fit.why.length) sub = fit.why.slice(0, 2).join(' · '); }
+  return `<button class="lrow" data-act="${act}" data-k="${esc(c.k)}"><span class="ico" style="width:44px;height:44px;background:${tint(c.c2, 25)}">${icon(c, 36)}</span><span style="flex:1;min-width:0"><span class="nm">${esc(c.n)}</span><span class="ds"${warn ? ' style="color:var(--warn)"' : ''}>${esc(sub)}</span><span class="tags">${traitTags(c, X).map(t => `<i>${esc(t)}</i>`).join('')}</span></span>${CHEV}</button>`;
+}
+function cropListHTML(w, act) {
+  const { items, X, sort, grouped } = cropItems(w);
+  if (!items.length) return '<p class="note" style="padding:0 16px">No plants match. Try fewer filters, another word, or add your own.</p>';
+  const head = `<p class="note" style="padding:0 16px;margin:4px 0">${items.length} plant${items.length === 1 ? '' : 's'}</p>`;
+  if (!grouped) return head + `<div class="list">${items.map(it => itemRow(it, act, X, sort)).join('')}</div>`;
+  const byCat = {}; items.forEach(it => (byCat[it.c.cat] = byCat[it.c.cat] || []).push(it));
+  const cats = [...CAT_ORDER.filter(c => byCat[c]), ...Object.keys(byCat).filter(c => !CAT_ORDER.includes(c))];
+  return head + cats.map(cat => `<div class="cathead">${esc(cat)}</div><div class="list">${byCat[cat].map(it => itemRow(it, act, X, sort)).join('')}</div>`).join('');
+}
+function filterBar(w) {
+  const st = listSt(w), F = st.f || {}, X = w === 'pick' && st.bedId, n = Object.values(F).filter(Boolean).length, sort = st.sort || (X ? 'fit' : 'az');
+  const sorts = Object.entries(SORTS).filter(([k]) => k !== 'fit' || X);
+  let h = `<div class="fbar"><label class="sortsel"><span>Sort</span><select data-fsort="${w}" aria-label="Sort plants">${sorts.map(([k, l]) => `<option value="${k}"${sort === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+  <button class="chip" aria-pressed="${!!st.open}" aria-expanded="${!!st.open}" data-act="fopen" data-w="${w}">Filters${n ? ` · ${n}` : ''}</button>${n ? `<button class="chip" data-act="fclear" data-w="${w}">Clear</button>` : ''}</div>`;
+  if (st.open) h += `<div class="fpanel">${FGROUPS.map(([g, l, opts]) => `<div class="fgroup"><span>${l}</span><div class="vwrap">${opts.map(([v, t]) => `<button class="vchip" aria-pressed="${F[g] === v}" data-act="fset" data-w="${w}" data-g="${g}" data-v="${v}">${t}</button>`).join('')}</div></div>`).join('')}
+    <div class="fgroup"><span>Only show</span><div class="vwrap">${FFLAGS.filter(([k]) => X || (k !== 'fit' && k !== 'good')).map(([k, t]) => `<button class="vchip" aria-pressed="${!!F[k]}" data-act="fset" data-w="${w}" data-g="${k}" data-v="1">${k === 'fit' && isRound(bedOf(st.bedId) || {}) ? 'Fits this container' : t}</button>`).join('')}</div></div></div>`;
+  return h;
+}
+
 /* ---------------- render ---------------- */
 function render() {
   const app = $('#app');
@@ -1062,8 +1119,10 @@ function renderOv() {
   if (same && el.firstElementChild) el.firstElementChild.scrollTop = y;
 }
 function renderBS() {
-  const el = $('#bs'); const k = UI.bs;
+  const el = $('#bs'), k = UI.bs, old = el.querySelector('.bs'), sc = old && el.dataset.k === k + (UI.pick ? UI.pick.step : '') ? old.scrollTop : 0;
+  const same = !!old && el.dataset.k === k + (UI.pick ? UI.pick.step : ''); el.dataset.k = k + (UI.pick ? UI.pick.step : '');
   el.innerHTML = !k ? '' : k === 'add' ? addMenuBS() : k === 'pick' ? pickerBS() : k === 'bed' ? bedPickBS() : k === 'newcrop' ? newCropBS() : '';
+  const nw = el.querySelector('.bs'); if (nw && same) { nw.classList.add('still'); nw.scrollTop = sc; }
 }
 function updateList(id, html) { const el = document.getElementById(id); if (el) el.innerHTML = html; }
 
@@ -1158,8 +1217,11 @@ document.addEventListener('click', e => {
     case 'dup': if (sel) { const n = { ...clone(sel), id: rid(), x: N(sel.x) + N(sel.w) + .5, locked: false, name: sel.name }; S.beds.push(n); UI.sel = { t: 'bed', id: n.id }; commit(); } break;
     case 'delbed': if (sel) { if (UI.confirm !== 'delbed') { UI.confirm = 'delbed'; render(); break; } UI.confirm = null; const id = sel.id; S.plantings = S.plantings.filter(p => p.bedId !== id); S.layouts = S.layouts.filter(l => l.bedId !== id); removeFrom('beds', id); UI.sel = null; commit(); } break;
     case 'delfeat': if (sel) { if (UI.confirm !== 'delfeat') { UI.confirm = 'delfeat'; render(); break; } UI.confirm = null; const Y = clone(yard()); Y.features = Y.features.filter(f => f.id !== sel.id); putYard(Y); UI.sel = null; commit(); } break;
-    case 'addplant': { const bid = UI.ov && UI.ov.t === 'planner' ? UI.ov.id : sel && sel.id; if (!bid) break; UI.pick = { bedId: bid, step: 'crop', q: '', cat: 'All' }; UI.bs = 'pick'; renderBS(); break; }
+    case 'addplant': { const bid = UI.ov && UI.ov.t === 'planner' ? UI.ov.id : sel && sel.id; if (!bid) break; const bb = bedOf(bid); UI.pick = { bedId: bid, step: 'crop', q: '', cat: 'All', sort: 'fit', f: bb && isRound(bb) ? { fit: '1' } : {}, open: false }; UI.bs = 'pick'; renderBS(); break; }
     case 'pickcat': UI.pick.cat = d.c; renderBS(); break;
+    case 'fopen': { const st = listSt(d.w); st.open = !st.open; d.w === 'pick' ? renderBS() : render(); break; }
+    case 'fclear': { const st = listSt(d.w); st.f = {}; d.w === 'pick' ? renderBS() : render(); break; }
+    case 'fset': { const st = listSt(d.w); st.f = st.f || {}; st.f[d.g] = st.f[d.g] === d.v ? '' : d.v; d.w === 'pick' ? renderBS() : render(); break; }
     case 'pickcrop': UI.pick.k = d.k; UI.pick.step = 'var'; UI.pick.v = ''; UI.pick.custom = ''; renderBS(); break;
     case 'pickback': UI.pick.step = 'crop'; renderBS(); break;
     case 'pickvar': UI.pick.v = d.v; UI.pick.custom = ''; renderBS(); break;
@@ -1209,6 +1271,7 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const el = e.target, sel = UI.sel && findItem(UI.sel.t, UI.sel.id);
   if (el.dataset.actChange === 'year') { UI.year = +el.value; UI.confirm = null; render(); return; }
+  if (el.dataset.fsort) { listSt(el.dataset.fsort).sort = el.value; el.dataset.fsort === 'pick' ? renderBS() : render(); return; }
   if (el.id === 'impFile') { const f = el.files[0]; if (f) onImpFile(f); return; }
   if (el.id === 'impHead') { UI.imp.head = el.checked; impSetMap(); renderOv(); return; }
   if (el.dataset.impCol != null) { UI.imp.map[+el.dataset.impCol] = el.value; renderOv(); return; }
@@ -1245,8 +1308,8 @@ document.addEventListener('change', e => {
   if (el.dataset.y) { const Y = clone(yard()); Y[el.dataset.y] = el.dataset.y === 'street' ? el.value : N(el.value, Y[el.dataset.y]); putYard(Y); commit(); return; }
 });
 document.addEventListener('input', e => {
-  if (e.target.id === 'psearch') { UI.q = e.target.value; updateList('plist', cropRows(filteredCrops(UI.q, UI.cat), 'crop')); }
-  if (e.target.id === 'pkq' && UI.pick) { UI.pick.q = e.target.value; updateList('pklist', cropRows(filteredCrops(UI.pick.q, UI.pick.cat || 'All'), 'pickcrop')); }
+  if (e.target.id === 'psearch') { UI.q = e.target.value; updateList('plist', cropListHTML('pl', 'crop')); }
+  if (e.target.id === 'pkq' && UI.pick) { UI.pick.q = e.target.value; updateList('pklist', cropListHTML('pick', 'pickcrop')); }
   if (e.target.id === 'pvIn' && UI.pick) { UI.pick.custom = e.target.value; }
 });
 document.addEventListener('pointerdown', e => { if (e.target.closest && e.target.closest('#sqgrid')) sqDown(e); });
