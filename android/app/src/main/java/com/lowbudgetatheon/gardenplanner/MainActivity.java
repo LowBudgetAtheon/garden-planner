@@ -5,6 +5,10 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.app.NotificationManager;
+import android.os.Build;
+import android.provider.Settings;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
@@ -32,14 +36,16 @@ import java.nio.charset.StandardCharsets;
  * A thin shell around the planner in assets/www. Pages load from
  * https://appassets.androidplatform.net so browser storage works normally and
  * the garden is saved on the phone. The "GP" bridge adds clipboard copy,
- * saving a backup file, the app version and status bar colors.
- * No internet permission: nothing leaves the phone.
+ * saving a backup file, the app version, status bar colors and job
+ * notifications. The only internet use is the free Open-Meteo weather
+ * forecast for the location chosen in Settings; the garden stays on the phone.
  */
 public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String START = "https://" + HOST + "/assets/www/index.html";
     private static final int PICK_FILE = 42;
     private static final int SAVE_FILE = 43;
+    private static final int ASK_NOTIFY = 44;
 
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
@@ -51,7 +57,7 @@ public class MainActivity extends Activity {
         super.onCreate(saved);
         web = new WebView(this);
         boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        web.setBackgroundColor(Color.parseColor(night ? "#14160F" : "#E6EADC"));
+        web.setBackgroundColor(Color.parseColor(night ? "#121510" : "#F3F1EA"));
         setContentView(web);
 
         WebSettings s = web.getSettings();
@@ -126,6 +132,27 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (web != null) web.evaluateJavascript("window.gpResume && window.gpResume()", null);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        if (code == ASK_NOTIFY) {
+            prefsAsked();
+            web.evaluateJavascript("window.__gpNotify && window.__gpNotify(" + notifyOn() + ")", null);
+        }
+    }
+
+    private void prefsAsked() { Notifier.prefs(this).edit().putBoolean("asked", true).apply(); }
+
+    private boolean notifyOn() {
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        return nm != null && nm.areNotificationsEnabled();
+    }
+
+    @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         web.saveState(out);
@@ -171,6 +198,54 @@ public class MainActivity extends Activity {
                 i.putExtra(Intent.EXTRA_TITLE, name);
                 try { startActivityForResult(i, SAVE_FILE); }
                 catch (Exception e) { pendingSave = null; web.evaluateJavascript("window.__gpSaved && window.__gpSaved(false)", null); }
+            });
+        }
+
+        /* Next 15 days of jobs plus the notification settings, as JSON */
+        @JavascriptInterface
+        public void setSchedule(String json) {
+            Notifier.prefs(MainActivity.this).edit().putString("sched", json).apply();
+            Notifier.channels(MainActivity.this);
+            Notifier.schedule(MainActivity.this);
+        }
+
+        /* Job ids ticked off from a notification; cleared once read */
+        @JavascriptInterface
+        public String takeDone() {
+            String d = Notifier.prefs(MainActivity.this).getString("done", "[]");
+            Notifier.prefs(MainActivity.this).edit().putString("done", "[]").apply();
+            return d;
+        }
+
+        /* "granted", "ask" (Android 13+ and not asked yet) or "denied" */
+        @JavascriptInterface
+        public String notifyStatus() {
+            if (notifyOn()) return "granted";
+            if (Build.VERSION.SDK_INT >= 33 && !Notifier.prefs(MainActivity.this).getBoolean("asked", false)) return "ask";
+            return "denied";
+        }
+
+        @JavascriptInterface
+        public void requestNotify() {
+            ui.post(() -> {
+                if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED
+                        && !Notifier.prefs(MainActivity.this).getBoolean("asked", false)) {
+                    requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, ASK_NOTIFY);
+                } else {
+                    web.evaluateJavascript("window.__gpNotify && window.__gpNotify(" + notifyOn() + ")", null);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void openNotifySettings() {
+            ui.post(() -> {
+                try {
+                    Intent i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                    startActivity(i);
+                } catch (Exception e) {
+                    try { startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))); } catch (Exception ignored) { }
+                }
             });
         }
 

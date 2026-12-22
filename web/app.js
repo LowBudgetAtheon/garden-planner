@@ -15,16 +15,31 @@ const BAGS = [[1, 7], [2, 8], [3, 10], [5, 12], [7, 14], [10, 16], [15, 18], [20
 const MOV = [[2, 4], [2, 6], [2, 8], [3, 3], [3, 6], [4, 4], [4, 8]];
 
 /* ---------------- state & storage ---------------- */
-const S = { settings: null, yard: null, beds: [], plantings: [], seeds: [], layouts: [] };
-const UI = { tab: 'yard', year: TODAY.getMonth() >= 7 ? THIS_Y + 1 : THIS_Y, view: 'back', zoom: 1, sun: false, sel: null,
-  ov: null, bs: null, tool: null, sq: null, confirm: null, q: '', cat: 'All', pick: null, more: false };
+const S = { settings: null, yard: null, beds: [], plantings: [], seeds: [], layouts: [], done: {} };
+const UI = { tab: 'today', prevTab: 'today', year: TODAY.getMonth() >= 7 ? THIS_Y + 1 : THIS_Y, view: 'back', zoom: 1, sun: false, sel: null,
+  ov: null, bs: null, tool: null, sq: null, confirm: null, q: '', cat: 'All', pick: null, more: false,
+  edit: false, phase: 0, layers: false, sheetBig: false, search: '', seedMode: 'mine', seedCat: 'All', seedQ: '', expanded: {}, calMode: 'bed', toast: null };
 function importAll(o) {
   S.settings = o.settings || null; S.yard = o.yard || null;
   for (const k of ['beds', 'plantings', 'seeds', 'layouts']) S[k] = Array.isArray(o[k]) ? o[k].filter(x => x && typeof x === 'object' && x.id) : [];
+  S.done = o.done && typeof o.done === 'object' && !Array.isArray(o.done) ? o.done : {};
 }
-function save() { try { localStorage.setItem(LKEY, JSON.stringify(S)); } catch (e) {} }
+let schedT = null;
+function save() { try { localStorage.setItem(LKEY, JSON.stringify(S)); } catch (e) {} clearTimeout(schedT); schedT = setTimeout(() => { try { pushSchedule(); } catch (e) {} }, 400); }
+/* undo: a snapshot of the garden taken before a change */
+const UNDO = [];
+function pushUndo() { UNDO.push(JSON.stringify({ yard: S.yard, beds: S.beds, plantings: S.plantings, layouts: S.layouts, seeds: S.seeds })); if (UNDO.length > 30) UNDO.shift(); }
+function popUndo() { const t = UNDO.pop(); if (!t) return false; const o = JSON.parse(t); S.yard = o.yard; S.beds = o.beds; S.plantings = o.plantings; S.layouts = o.layouts; S.seeds = o.seeds; return true; }
+let toastT = null;
+function toast(msg, undo) { UI.toast = { msg, undo: !!undo }; renderToast(); clearTimeout(toastT); toastT = setTimeout(() => { UI.toast = null; renderToast(); }, 6000); }
+function renderToast() { let el = document.getElementById('toast'); if (!el) { el = document.createElement('div'); el.id = 'toast'; document.body.appendChild(el); }
+  el.innerHTML = UI.toast ? `<div class="toast" role="status"><span>${esc(UI.toast.msg)}</span>${UI.toast.undo ? '<button data-act="undo">Undo</button>' : ''}</div>` : ''; }
 function load() { try { const o = JSON.parse(localStorage.getItem(LKEY) || 'null'); if (o) { importAll(o); return true; } } catch (e) {} return false; }
 const sett = () => ({ lastFrost: '04-10', firstFrost: '11-05', ...(S.settings || {}) });
+const NOTIFY0 = { daily: true, skip: true, frost: true, weekly: false, time: '07:00' };
+const notifyS = () => ({ ...NOTIFY0, ...((S.settings || {}).notify || {}) });
+const LOC0 = { name: 'Lynbrook, NY', lat: 40.6548, lon: -73.6718 };
+const loc = () => { const l = (S.settings || {}).loc; return l === null ? null : (l && Number.isFinite(+l.lat) ? l : LOC0); };
 const yard = () => { const y = S.yard || { w: 50, d: 100, north: 0, street: '', features: [] }; return { ...y, features: Array.isArray(y.features) ? y.features : [] }; };
 function commit() { save(); render(); }
 const bedOf = id => S.beds.find(b => b.id === id);
@@ -39,7 +54,7 @@ const themePref = () => { try { return localStorage.getItem(TKEY) || 'system'; }
 function applyTheme() {
   const t = themePref(), dark = t === 'dark' || (t === 'system' && mq.matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  if (APP) try { GP.setBarColor(dark ? '#121410' : '#E9EDE1', !dark); } catch (e) {}
+  if (APP) try { GP.setBarColor(dark ? '#121510' : '#F3F1EA', !dark); } catch (e) {}
 }
 try { mq.addEventListener('change', () => { applyTheme(); drawMap(); }); } catch (e) {}
 
@@ -131,12 +146,29 @@ function plan(p, Y) {
   const y = +p.year, L = md(y, sett().lastFrost), F = md(y, sett().firstFrost);
   const start = c.i != null ? addD(L, c.i * 7 + sh) : null, out = c.t != null ? addD(L, c.t * 7 + sh) : null;
   const sow = c.s != null ? addD(L, c.s * 7 + sh) : (c.sf != null ? addD(F, c.sf * 7 + sh) : null);
-  const base = out || sow; if (!base) return {};
+  let base = out || sow; if (!base) return {};
+  let st2 = start, out2 = out, sow2 = sow;
+  if (N(p.phase) > 0) { const ps = phaseStart(p.bedId, y, N(p.phase)); if (ps && base < ps) { const dd = Math.round((ps - base) / 864e5); st2 = start && addD(start, dd); out2 = out && addD(out, dd); sow2 = sow && addD(sow, dd); base = out2 || sow2; } }
   const hs = addD(base, N(c.d, 60)); let he;
   if (UNTIL_FROST.has(c.k) || c.cat === 'Flowers') { const Fh = md(hs.getFullYear(), sett().firstFrost); he = Fh > addD(hs, 14) ? Fh : addD(hs, 14); }
   else he = addD(hs, 7 * (HW[c.k] || (c.cat === 'Herbs' ? 10 : c.cat === 'Leafy greens' ? 5 : 4)));
-  return { start, out, sow, hs, he };
+  return { start: st2, out: out2, sow: sow2, hs, he };
 }
+/* crops one after another in a bed: phase 0 first, each later one starts when the one before ends */
+function phaseStart(bedId, y, ph) {
+  if (ph <= 0) return null;
+  const prev = S.plantings.filter(q => q.bedId === bedId && +q.year === +y && N(q.phase) === ph - 1 && !q.perennial);
+  if (!prev.length) return phaseStart(bedId, y, ph - 1);
+  let end = null; for (const q of prev) { const P = plan(q); if (P.he && (!end || P.he > end)) end = P.he; }
+  return end ? addD(end, 3) : null;
+}
+function phasesOf(bedId, y) { const set = new Set([0]); S.plantings.forEach(p => { if (p.bedId === bedId && +p.year === +y && !p.perennial) set.add(N(p.phase)); }); return [...set].sort((a, b) => a - b); }
+function phaseWin(bedId, y, ph) { let a = null, b = null, ind = null;
+  for (const p of S.plantings) { if (p.bedId !== bedId || +p.year !== +y || p.perennial || N(p.phase) !== ph) continue; const P = plan(p), go = P.out || P.sow;
+    if (go && (!a || go < a)) a = go; if (P.he && (!b || P.he > b)) b = P.he; if (P.start && (!ind || P.start < ind)) ind = P.start; }
+  return { a, b, ind }; }
+function mapPhase(b) { if (+UI.year !== THIS_Y) return 0; const t = new Date(); let cur = 0;
+  for (const ph of phasesOf(b.id, UI.year)) { const w = phaseWin(b.id, UI.year, ph); if (w.a && w.a <= t) cur = ph; } return cur; }
 function keyDates(p) {
   const P = plan(p, UI.year), out = [];
   if (P.per) { if (P.hs) out.push([P.hs, 'Picking usually starts'], [P.he, 'Picking winds down']); return out; }
@@ -174,13 +206,13 @@ function zoneAt(x, y) { let z = null; for (const f of yard().features) if (f.kin
 
 /* ---------------- bed grids ---------------- */
 function gridOf(b) { const horiz = N(b.w) >= N(b.h), long = horiz ? N(b.w) : N(b.h), short = horiz ? N(b.h) : N(b.w); return { horiz, L: Math.max(1, Math.round(long)), full: Math.max(1, Math.round(short)), long, short }; }
-const layoutOf = (bedId, y) => S.layouts.find(l => l.bedId === bedId && +l.year === +y);
+const layoutOf = (bedId, y, ph = 0) => S.layouts.find(l => l.bedId === bedId && +l.year === +y && N(l.phase) === N(ph));
 function acrossOf(b, lay) { const g = gridOf(b); return lay && lay.across ? Math.min(lay.across, g.full) : g.full; }
 function cellsOf(b, lay, a) { const g = gridOf(b); if (!lay) return {}; if (a >= g.full) return lay.cells || {}; return (lay.alt && lay.alt[a]) || {}; }
 const keyOf = (g, a, pos, row) => a >= g.full ? (g.horiz ? `${pos}-${row}` : `${row}-${pos}`) : `${pos}~${row}`;
 function ensureLayout(b) {
-  let L = layoutOf(b.id, UI.year);
-  if (!L) { L = { id: b.id + '_' + UI.year, bedId: b.id, year: +UI.year, cells: {} }; S.layouts.push(L); }
+  const ph = N(UI.phase); let L = layoutOf(b.id, UI.year, ph);
+  if (!L) { L = { id: b.id + '_' + UI.year + (ph ? '_p' + ph : ''), bedId: b.id, year: +UI.year, cells: {} }; if (ph) L.phase = ph; S.layouts.push(L); }
   return L;
 }
 
@@ -241,7 +273,7 @@ function bedSVG(b, i, LF, SF) {
     c = `<rect class="bed${b.type === 'raised' ? ' raised' : ''}" x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}"/><clipPath id="${cid}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}"/></clipPath><g clip-path="url(#${cid})">`;
     if (ps.some(r => r.c.per)) { const tr = Math.min(w, h) * .42, pc = ps.find(r => r.c.per).c; c += `<circle cx="${x + w / 2}" cy="${y + h / 2}" r="${tr}" fill="${pc.c1}"/><circle cx="${x + w / 2 - tr * .25}" cy="${y + h / 2 - tr * .25}" r="${tr * .45}" fill="#fff" opacity=".16"/>`; }
     else {
-      const lay = layoutOf(b.id, UI.year), g = gridOf(b), a = acrossOf(b, lay), cells = cellsOf(b, lay, a);
+      const lay = layoutOf(b.id, UI.year, mapPhase(b)), g = gridOf(b), a = acrossOf(b, lay), cells = cellsOf(b, lay, a);
       const ent = Object.entries(cells);
       if (ent.length) {
         const cl = g.long / g.L, off = (g.short - a * (g.short / g.full)) / 2, cs = g.short / g.full;
@@ -268,11 +300,11 @@ function bedSVG(b, i, LF, SF) {
 function selOverlay(LF, SF) {
   if (!UI.sel) return '';
   const it = findItem(UI.sel.t, UI.sel.id); if (!it) return '';
-  const locked = it.locked, H = (hx, hy, id) => locked ? '' : `<circle class="hnd" data-h="${id}" cx="${hx}" cy="${hy}" r="${Math.max(.55, 9 / K)}"/><circle data-h="${id}" cx="${hx}" cy="${hy}" r="${Math.max(1.6, 22 / K)}" fill="transparent"/>`;
+  const locked = it.locked || !UI.edit, H = (hx, hy, id) => locked ? '' : `<circle class="hnd" data-h="${id}" cx="${hx}" cy="${hy}" r="${Math.max(.55, 9 / K)}"/><circle data-h="${id}" cx="${hx}" cy="${hy}" r="${Math.max(1.6, 22 / K)}" fill="transparent"/>`;
   if (UI.sel.t === 'bed' && isRound(it)) {
     const r = N(it.w) / 2, cx = N(it.x) + r, cy = N(it.y) + r;
     const lab = it.type === 'bag' ? `${N(it.gal, 5)} gal · ${Math.round(N(it.w) * 12)} in` : `${Math.round(N(it.w) * 12)} in pot`;
-    return `<circle class="selring" cx="${cx}" cy="${cy}" r="${r + .35}"/><text class="dim" x="${cx}" y="${cy - r - .8}" text-anchor="middle" font-size="${LF}" stroke-width="${LF * .3}">${lab}</text>${H(cx, cy - r, 'n')}${H(cx + r, cy, 'e')}${H(cx, cy + r, 's')}${H(cx - r, cy, 'w')}`;
+    return `<circle class="selring" cx="${cx}" cy="${cy}" r="${r + .35}"/>${UI.edit ? `<text class="dim" x="${cx}" y="${cy - r - .8}" text-anchor="middle" font-size="${LF}" stroke-width="${LF * .3}">${lab}</text>` : ''}${H(cx, cy - r, 'n')}${H(cx + r, cy, 'e')}${H(cx, cy + r, 's')}${H(cx - r, cy, 'w')}`;
   }
   if (it.kind === 'tree') { const r = N(it.r, 5); return `<circle class="selring" cx="${N(it.x)}" cy="${N(it.y)}" r="${r}"/>${H(N(it.x) + r, N(it.y), 'r')}`; }
   if (it.kind === 'fence' || it.kind === 'door' || Array.isArray(it.pts)) {
@@ -283,7 +315,7 @@ function selOverlay(LF, SF) {
   }
   const x = N(it.x), y = N(it.y), w = N(it.w), h = N(it.h), rx = it.round ? Math.min(w, h) / 2 + .3 : .4;
   const dims = `<path class="dimline" d="M${x} ${y - .7}v-.5h${w}v.5"/><text class="dim" x="${x + w / 2}" y="${y - 1.5}" text-anchor="middle" font-size="${SF}" stroke-width="${SF * .3}">${ftin(w)}</text><path class="dimline" d="M${x - .7} ${y}h-.5v${h}h.5"/><text class="dim" x="${x - 1.6}" y="${y + h / 2}" text-anchor="middle" font-size="${SF}" stroke-width="${SF * .3}" transform="rotate(-90 ${x - 1.6} ${y + h / 2})">${ftin(h)}</text>`;
-  return `<rect class="selring" x="${x - .3}" y="${y - .3}" width="${w + .6}" height="${h + .6}" rx="${rx}"/>${dims}${H(x, y, 'nw')}${H(x + w, y, 'ne')}${H(x, y + h, 'sw')}${H(x + w, y + h, 'se')}`;
+  return `<rect class="selring" x="${x - .3}" y="${y - .3}" width="${w + .6}" height="${h + .6}" rx="${rx}"/>${UI.edit ? dims : ''}${H(x, y, 'nw')}${H(x + w, y, 'ne')}${H(x, y + h, 'sw')}${H(x + w, y + h, 'se')}`;
 }
 function findItem(t, id) { return t === 'bed' ? bedOf(id) : yard().features.find(f => f.id === id); }
 function drawMap() {
@@ -303,6 +335,26 @@ function drawMap() {
   h += selOverlay(LF, SF);
   svg.innerHTML = h;
   lastW = svg.clientWidth;
+  spreadLabels();
+}
+/* nudge map labels apart when two would touch (upright labels move; turned ones stay put) */
+function spreadLabels() {
+  const ctm = svg.getScreenCTM(); if (!ctm) return; const k = ctm.d || 1;
+  const all = [...svg.querySelectorAll('text.l')].map(el => { const r = el.getBoundingClientRect(); return { el, rot: /rotate/.test(el.getAttribute('transform') || ''), b: { x: r.left, y: r.top, w: r.width, h: r.height } }; }).filter(o => o.b.w > 0);
+  const hit = (a, z) => a.x < z.x + z.w - 1 && z.x < a.x + a.w - 1 && a.y < z.y + z.h - 1 && z.y < a.y + a.h - 1;
+  const placed = all.filter(o => o.rot).map(o => o.b);
+  svg.querySelectorAll('text.dim').forEach(el => { const r = el.getBoundingClientRect(); if (r.width) placed.push({ x: r.left, y: r.top, w: r.width, h: r.height }); });
+  for (const o of all.filter(o => !o.rot).sort((a, z) => a.b.y - z.b.y)) {
+    const b = { ...o.b }; let dy = 0;
+    for (let i = 0; i < 4; i++) { const q = placed.find(z => hit(b, z)); if (!q) break; const m = q.y + q.h - b.y + 1; b.y += m; dy += m; }
+    if (dy && dy < b.h * 2.2) o.el.setAttribute('y', +o.el.getAttribute('y') + dy / k);
+    else if (dy) { // too far to push down: slide sideways instead, whichever way is shorter
+      b.y = o.b.y; const q = placed.find(z => hit(b, z)), L = b.x + b.w - q.x + 1, R = q.x + q.w - b.x + 1, dx = L < R ? -L : R;
+      const b2 = { ...b, x: b.x + dx };
+      if (Math.abs(dx) < b.w * .9 && !placed.some(z => hit(b2, z))) { o.el.setAttribute('x', +o.el.getAttribute('x') + dx / (ctm.a || 1)); b.x = b2.x; }
+    }
+    placed.push(b);
+  }
 }
 function svgPt(e) { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); }
 const snap = (v, s) => Math.round(v / s) * s;
@@ -338,10 +390,10 @@ function onMapDown(e) {
   if (ptrs.size === 2) { startPinch(); return; }
   if (ptrs.size > 2 || pinch) return;
   const hnd = e.target.closest('[data-h]'), g = e.target.closest('.it'), pt = svgPt(e);
-  if (hnd && UI.sel) { const it = findItem(UI.sel.t, UI.sel.id); if (it && !it.locked) { drag = { mode: 'h', h: hnd.dataset.h, t: UI.sel.t, id: UI.sel.id, o: clone(it), moved: false }; return; } }
-  const P = UI.placing && findItem(UI.placing.t, UI.placing.id);
-  if (P && !P.locked) { drag = { mode: 'm', t: UI.placing.t, id: UI.placing.id, sx: pt.x, sy: pt.y, px: e.clientX, py: e.clientY, o: clone(P), moved: false }; return; }
-  if (g && selIs(g.dataset.t, g.dataset.id)) { const it = findItem(g.dataset.t, g.dataset.id); if (it && !it.locked) { drag = { mode: 'm', t: g.dataset.t, id: g.dataset.id, sx: pt.x, sy: pt.y, px: e.clientX, py: e.clientY, o: clone(it), moved: false }; return; } }
+  if (UI.edit && hnd && UI.sel) { const it = findItem(UI.sel.t, UI.sel.id); if (it && !it.locked) { drag = { mode: 'h', h: hnd.dataset.h, t: UI.sel.t, id: UI.sel.id, o: clone(it), moved: false }; return; } }
+  /* editing: a drag on the selected item, or on empty ground, moves the selected item */
+  const P = UI.edit && UI.sel && findItem(UI.sel.t, UI.sel.id);
+  if (P && !P.locked && (!g || selIs(g.dataset.t, g.dataset.id))) { drag = { mode: 'm', t: UI.sel.t, id: UI.sel.id, sx: pt.x, sy: pt.y, px: e.clientX, py: e.clientY, o: clone(P), moved: false, onEmpty: !g }; return; }
   drag = { mode: 'pan', t: g && g.dataset.t, id: g && g.dataset.id, px: e.clientX, py: e.clientY, cam0: { ...UI.cam }, moved: false };
 }
 function applyTo(t, id, fn) {
@@ -366,10 +418,10 @@ function onMapMove(e) {
   }
   const pt = svgPt(e), o = drag.o;
   if (drag.mode === 'm') {
-    if (!drag.moved && Math.hypot(e.clientX - drag.px, e.clientY - drag.py) < 6) return; drag.moved = true;
+    if (!drag.moved && Math.hypot(e.clientX - drag.px, e.clientY - drag.py) < 6) return; if (!drag.moved) pushUndo(); drag.moved = true;
     moveItem(drag.t, drag.id, o, pt.x - drag.sx, pt.y - drag.sy);
   } else {
-    drag.moved = true;
+    if (!drag.moved) pushUndo(); drag.moved = true;
     applyTo(drag.t, drag.id, it => {
       if (drag.t === 'bed' && isRound(it)) {
         const r0 = N(o.w) / 2, cx = N(o.x) + r0, cy = N(o.y) + r0, dPx = (Math.hypot(pt.x - cx, pt.y - cy) - r0) * K;
@@ -395,25 +447,15 @@ function onMapUp(e) {
   if (!drag) return; const d = drag; drag = null; ptrs.clear();
   if (d.mode === 'pan') {
     if (d.moved) { drawMap(); return; }
-    if (UI.placing) return;
-    if (d.t) { UI.sel = { t: d.t, id: d.id }; UI.more = false; UI.confirm = null; render(); }
+    if (d.t) { UI.sel = { t: d.t, id: d.id }; UI.more = false; UI.confirm = null; UI.search = ''; render(); }
     else if (UI.sel) { UI.sel = null; render(); }
     return;
   }
-  if (d.moved) commit(); else drawMap();
+  if (d.moved) commit(); else if (d.onEmpty) { UI.sel = null; render(); } else drawMap();
 }
 function onWheel(e) { e.preventDefault(); zoomAt(e.clientX, e.clientY, Math.exp((e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY) * .0015)); }
 
 /* ---------------- views ---------------- */
-function mapHeight() { const V = vb(); return `clamp(340px, calc((min(100vw, 560px) - 32px) * ${(V[3] / V[2]).toFixed(3)}), 62vh)`; }
-function placingBar() { if (!UI.placing) return ''; const it = findItem(UI.placing.t, UI.placing.id); if (!it) { UI.placing = null; return ''; }
-  return `<div class="placebar" role="status"><b>Placing ${esc(it.name || it.label || 'item')}</b><span>Drag anywhere on the map to move it. Pinch to zoom.</span></div>`; }
-function placingPad() {
-  const it = findItem(UI.placing.t, UI.placing.id), rot = it && UI.placing.t === 'bed' && isBed(it) && !isRound(it);
-  const arrow = (dx, dy, lab, d) => `<button data-act="nudgeit" data-dx="${dx}" data-dy="${dy}" aria-label="Nudge ${lab} 3 inches"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg></button>`;
-  return `<div class="npad">${arrow(0, -1, 'up', 'M6 15l6-6 6 6')}${arrow(-1, 0, 'left', 'M15 6l-6 6 6 6')}${arrow(1, 0, 'right', 'M9 6l6 6-6 6')}${arrow(0, 1, 'down', 'M6 9l6 6 6-6')}</div>
-  <div class="mapctl" style="bottom:10px;flex-direction:row">${rot ? '<button data-act="rotit" aria-label="Turn 90 degrees" style="font-size:20px">⟳</button>' : ''}<button data-act="placedone" class="done">Done</button></div>`;
-}
 const viewTitle = () => ({ back: 'Backyard', front: 'Front yard', all: 'Whole yard' }[UI.view]);
 function yearSelect(id) {
   const ys = new Set([THIS_Y - 1, THIS_Y, THIS_Y + 1, +UI.year]); S.plantings.forEach(p => Number.isFinite(+p.year) && ys.add(+p.year));
@@ -421,77 +463,6 @@ function yearSelect(id) {
   return `<select class="pill" id="${id}" data-act-change="year" aria-label="Season">${out.map(y => `<option${y === +UI.year ? ' selected' : ''}>${y}</option>`).join('')}</select>`;
 }
 function plantChip(r, extra = '') { return `<span class="pchip" style="--c:${r.color}"${extra}>${icon(r.c, 26)}${esc(r.label)}</span>`; }
-function yardView() {
-  const st = sett();
-  return `<div class="wrap"><header class="top"><div><h1>${viewTitle()}</h1><p class="sub">${esc(UI.year)} plan · zone ${esc(zone())} · last frost ${fmt(md(UI.year, st.lastFrost))}</p></div>${yearSelect('yearY')}</header>
-  <div class="chips" role="tablist" aria-label="Map view">${[['back', 'Backyard'], ['front', 'Front yard'], ['all', 'Whole yard']].map(([k, l]) => `<button class="chip" role="tab" aria-selected="${UI.view === k}" data-act="view" data-v="${k}">${l}</button>`).join('')}<button class="chip" aria-pressed="${UI.sun}" data-act="sun">Sun &amp; shade</button></div>
-  ${placingBar()}<div style="position:relative"><div class="mapbox${UI.placing ? ' placing' : ''}" id="mapbox" style="height:${mapHeight()}"><svg id="map" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Map of the yard. Drag to move around, pinch to zoom."></svg></div>
-  <div class="mapctl" style="top:10px"><button data-act="zin" aria-label="Zoom in">+</button><button data-act="zout" aria-label="Zoom out">−</button><button data-act="zfit" aria-label="Show the whole view" style="font-size:18px">⤢</button></div>
-  ${UI.placing ? placingPad() : `<div class="mapctl" style="bottom:10px"><button data-act="addmenu" aria-label="Add to the map" style="background:var(--leaf);color:var(--leafInk);border-color:var(--leaf)">＋</button></div>`}</div>
-  <section class="sheet" aria-label="Details">${sheetBody()}</section></div>`;
-}
-function sheetBody() {
-  if (!UI.sel) {
-    const beds = S.beds.filter(b => inYear(b.id, UI.year).length);
-    return `<div class="grab-h"></div><h2>${esc(UI.year)} season</h2><p class="sub">${S.beds.length} beds &amp; containers · ${beds.length} planted</p>
-    <p class="note" style="margin-top:8px">Tap a bed or container to plan it. Tap ＋ to add one. Drag a selected item to move it, or its handles to resize.</p>
-    ${gardenIdeasHTML()}<h3 style="font-size:17px;margin-top:16px">Beds &amp; containers</h3>
-    <div class="list" style="padding:0;margin-top:10px">${S.beds.map(b => `<button class="lrow" data-act="select" data-id="${esc(b.id)}"><span class="ico" style="width:36px;height:36px;background:${isRound(b) ? 'var(--bag)' : 'var(--bed)'};border-radius:${isRound(b) ? '50%' : '8px'}"></span><span><span class="nm">${esc(b.name)}</span><span class="ds">${esc(inYear(b.id, UI.year).map(p => info(p).short).join(', ') || 'Nothing planned')}</span></span></button>`).join('')}</div>`;
-  }
-  const it = findItem(UI.sel.t, UI.sel.id); if (!it) { UI.sel = null; return sheetBody(); }
-  if (UI.sel.t === 'feat') return featSheet(it);
-  const b = it, ps = inYear(b.id, UI.year), z = zoneAt(N(b.x) + N(b.w) / 2, N(b.y) + N(b.h) / 2);
-  let h = `<div class="grab-h"></div><div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px"><h2>${esc(b.name)}</h2>${b.locked ? '<span class="note">Locked</span>' : ''}</div>
-  <p class="sub">${TYPE[b.type] || 'Bed'} · ${sizeText(b)}${z ? ' · ' + esc((z.label || '').replace(/\s*\(guess\)/i, '')) : ''}</p>
-  <div class="pchips">${ps.map(p => `<button class="pchip" style="--c:${info(p).color}" data-act="plant" data-id="${esc(p.id)}">${icon(info(p).c, 26)}${esc(info(p).label)}</button>`).join('') || '<span class="note">Nothing planned yet</span>'}</div>`;
-  if (b.type === 'bag') h += `<div class="sizes" role="radiogroup" aria-label="Bag size">${BAGS.map(([g]) => `<button class="vchip" role="radio" aria-pressed="${N(b.gal, 5) === g}" aria-checked="${N(b.gal, 5) === g}" data-act="gal" data-g="${g}">${g} gal</button>`).join('')}</div>`;
-  if (b.type === 'pot') h += `<div class="row" style="align-items:center;margin-top:4px"><span style="flex:0 0 auto;font-weight:800">Pot size</span><button class="btn icon" data-act="potsz" data-d="-1" aria-label="Smaller">−</button><b style="flex:0 0 auto;font-size:20px">${Math.round(N(b.w) * 12)} in</b><button class="btn icon" data-act="potsz" data-d="1" aria-label="Bigger">+</button></div>`;
-  h += `<div class="actions">${isBed(b) ? `<button class="btn primary" data-act="planner">Plan squares</button><button class="btn" data-act="size">Size</button>` : `<button class="btn primary" data-act="addplant">Add plant</button><button class="btn" data-act="dup">Add another</button>`}${b.locked ? '' : '<button class="btn" data-act="place">Move</button>'}</div>`;
-  if (isRound(b)) h += bedIdeasHTML(b);
-  else h += `<p class="note" style="margin-top:10px">Ideas for this bed are in Plan squares.</p>`;
-  h += `<details class="more"${UI.more ? ' open' : ''}><summary data-act="moretoggle">More options</summary>
-  <label class="field">Name<input data-f="name" value="${esc(b.name)}"></label>
-  <label class="field" style="margin-top:8px">Type<select data-f="type">${Object.entries(TYPE).map(([k, v]) => `<option value="${k}"${b.type === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
-  ${isBed(b) ? `<label class="chk" style="display:flex;align-items:center;gap:10px;min-height:44px"><input type="checkbox" data-f="round"${b.round ? ' checked' : ''} style="width:22px;height:22px"> Rounded ends</label>` : ''}
-  <label style="display:flex;align-items:center;gap:10px;min-height:44px"><input type="checkbox" data-f="locked"${b.locked ? ' checked' : ''} style="width:22px;height:22px"> Lock in place</label>
-  <div class="actions">${isBed(b) ? '<button class="btn" data-act="dup">Duplicate</button>' : ''}${b.locked ? '' : `<button class="btn danger" data-act="delbed">${UI.confirm === 'delbed' ? 'Tap again to delete' : 'Delete'}</button>`}</div></details>`;
-  return h;
-}
-function featSheet(f) {
-  const k = f.kind; let size = '';
-  if (k === 'tree') size = `<label class="field">Canopy across (ft)<input type="number" min="2" step="1" data-ff="canopy" value="${N(f.r, 5) * 2}"></label>`;
-  else if (k === 'fence') { const dx = N(f.x2) - N(f.x), dy = N(f.y2) - N(f.y); size = `<label class="field">Length (ft)<input type="number" min="1" step=".5" data-ff="len" value="${r1(Math.hypot(dx, dy))}"></label><label class="field">Angle (°)<input type="number" step="5" data-ff="ang" value="${Math.round(Math.atan2(dy, dx) * 180 / Math.PI)}"></label>`; }
-  else if (k !== 'door' && !f.pts) size = `<label class="field">Width (ft)<input type="number" min=".5" step=".5" data-ff="w" value="${r1(N(f.w))}"></label><label class="field">Length (ft)<input type="number" min=".5" step=".5" data-ff="h" value="${r1(N(f.h))}"></label>`;
-  return `<div class="grab-h"></div><h2>${esc(f.label || FKIND[k] || 'Item')}</h2><p class="sub">${FKIND[k] || 'Map item'}${f.locked ? ' · locked' : ''}</p>
-  <label class="field" style="margin-top:10px">Label<input data-ff="label" value="${esc(f.label || '')}"></label>
-  ${k === 'zone' ? `<label class="field" style="margin-top:8px">Light<select data-ff="sun">${[['full', 'Full sun'], ['part', 'Part sun'], ['shade', 'Shade']].map(([a, b]) => `<option value="${a}"${f.sun === a ? ' selected' : ''}>${b}</option>`).join('')}</select></label>` : ''}
-  ${size ? `<div class="row" style="margin-top:8px">${size}</div>` : ''}
-  <label style="display:flex;align-items:center;gap:10px;min-height:44px;margin-top:4px"><input type="checkbox" data-ff="locked"${f.locked ? ' checked' : ''} style="width:22px;height:22px"> Lock in place (taps go through to what's underneath)</label>
-  <div class="actions">${f.locked ? '' : `<button class="btn" data-act="place">Move</button><button class="btn danger" data-act="delfeat">${UI.confirm === 'delfeat' ? 'Tap again to delete' : 'Delete'}</button>`}<button class="btn" data-act="deselect">Done</button></div>`;
-}
-
-/* calendar */
-function calendarView() {
-  const Y = +UI.year, st = sett(), F0 = new Date(Y, 0, 1), days = (new Date(Y + 1, 0, 1) - F0) / 864e5;
-  const lf = (md(Y, st.lastFrost) - F0) / 864e5 / days * 100, ff = (md(Y, st.firstFrost) - F0) / 864e5 / days * 100;
-  const months = 'JFMAMJJASOND'.split('');
-  const groups = [];
-  for (const b of S.beds) {
-    const rows = S.plantings.filter(p => p.bedId === b.id && (+p.year === Y || +p.year === Y - 1 || (p.perennial && +p.year <= Y))).map(p => ({ p, s: segs(p, Y) })).filter(r => r.s.length);
-    if (rows.length) groups.push({ b, rows });
-  }
-  const evs = [];
-  for (const p of S.plantings) { if (p.perennial) continue; const P = plan(p); const r = info(p), bed = bedOf(p.bedId);
-    for (const [d, t] of [[P.start, 'Start indoors'], [P.out, 'Plant out'], [P.sow, cropOf(p).sf != null ? 'Plant' : 'Sow'], [P.hs, 'First harvest']]) if (d && d >= addD(TODAY, -1)) evs.push({ d, t, r, bed }); }
-  evs.sort((a, b) => a.d - b.d);
-  return `<div class="wrap"><header class="top"><div><h1>${Y} season</h1><p class="sub">Last frost ${fmt(md(Y, st.lastFrost))} · first frost ${fmt(md(Y, st.firstFrost))}</p></div>${yearSelect('yearC')}</header>
-  <div class="card" style="margin:0 16px;padding:10px">
-  <div style="display:grid;grid-template-columns:100px minmax(0,1fr);column-gap:8px"><span></span><div style="position:relative;height:18px">${months.map((m, i) => `<span style="position:absolute;left:${(i / 12 * 100).toFixed(2)}%;font-size:13px;font-weight:700;color:var(--mute)">${m}</span>`).join('')}</div></div>
-  ${groups.length ? groups.map(g => `<div style="margin-top:6px"><div style="font-size:13px;font-weight:800;color:var(--soil)">${esc(g.b.name)}</div>${g.rows.map(r => { const i = info(r.p); return `<button data-act="plant" data-id="${esc(r.p.id)}" style="display:grid;grid-template-columns:100px minmax(0,1fr);column-gap:8px;align-items:center;width:100%;min-height:30px;border:0;background:none;padding:0;text-align:left"><span style="font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(i.short)}${+r.p.year < Y && !r.p.perennial ? ' <span class="note">(' + r.p.year + ')</span>' : ''}</span><span class="tl">${r.s.map(s => `<span style="left:${(s[1] * 100).toFixed(2)}%;width:${((s[2] - s[1]) * 100).toFixed(2)}%;background:${SEGC[s[0]]}"></span>`).join('')}<i class="frost" style="left:${lf.toFixed(2)}%"></i><i class="frost" style="left:${ff.toFixed(2)}%"></i></span></button>`; }).join('')}</div>`).join('') : '<p class="note">Nothing planned for this season yet. Plant something on the yard map.</p>'}
-  <div class="legend" style="margin-top:10px"><span><i style="background:var(--lilac)"></i>Indoors</span><span><i style="background:var(--leaf)"></i>Growing</span><span><i style="background:var(--gold)"></i>Picking</span><span><i style="border-top:2px dashed var(--sky);height:0;width:12px"></i>Frost dates</span></div></div>
-  <section style="padding:14px 16px"><h2 style="font-size:20px;margin-bottom:6px">Coming up</h2>${evs.length ? `<ul class="dates">${evs.slice(0, 8).map(e => `<li><b>${fmt(e.d)}</b><span>${esc(e.t)}: ${esc(e.r.label)}${e.bed ? ` <span class="mute">· ${esc(e.bed.name)}</span>` : ''}</span></li>`).join('')}</ul>` : '<p class="note">Nothing scheduled ahead.</p>'}</section></div>`;
-}
-
 /* plants library */
 function cropSub(c) {
   if (c.per) return 'Perennial · comes back every year';
@@ -517,21 +488,20 @@ function cropRows(list, act) {
   return cats.map(cat => `<div class="cathead">${esc(cat)}</div><div class="list">${byCat[cat].map(c => `<button class="lrow" data-act="${act}" data-k="${esc(c.k)}"><span class="ico" style="width:44px;height:44px;background:${tint(c.c2, 25)}">${icon(c, 36)}</span><span style="flex:1;min-width:0"><span class="nm">${esc(c.n)}</span><span class="ds">${esc(cropSub(c))}</span></span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true" style="color:var(--mute)"><path d="M9 6l6 6-6 6"/></svg></button>`).join('')}</div>`).join('');
 }
 function catChips(cur, act) { return ['All', ...CAT_ORDER, 'Mine'].map(c => `<button class="chip" aria-pressed="${cur === c}" data-act="${act}" data-c="${esc(c)}">${c === 'Mine' ? 'My plants' : esc(c)}</button>`).join(''); }
-function plantsView() {
-  return `<div class="wrap"><header class="top"><div><h1>Plants</h1><p class="sub">${CROPS.length} plants · tap one for varieties and timing</p></div><div style="display:flex;gap:6px"><button class="btn small" data-act="impopen">Import</button><button class="btn small green" data-act="newcrop">＋ Your own</button></div></header>
-  <div style="padding:4px 16px 0"><input class="input" id="psearch" type="search" placeholder="Search: tomato, garlic, ‘Sungold’…" value="${esc(UI.q)}" aria-label="Search plants"></div>
-  <div class="chips">${catChips(UI.cat, 'cat')}</div><div style="padding:0 16px">${filterBar('pl')}</div><div id="plist">${cropListHTML('pl', 'crop')}</div></div>`;
-}
-
 /* settings */
 function settingsView() {
   const st = sett(), Y = yard(), y = UI.year, t = themePref();
-  return `<div class="wrap"><header class="top"><h1>Settings</h1></header><div style="display:flex;flex-direction:column;gap:12px;padding:0 16px">
+  const L = loc(), n = notifyS(), [nh, nmm] = n.time.split(':').map(Number);
+  return `<div class="wrap"><header class="top" style="justify-content:flex-start">${`<button class="back" data-act="settingsback" aria-label="Back"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>`}<h1>Settings</h1></header><div style="display:flex;flex-direction:column;gap:12px;padding:0 16px">
   <section class="card"><h2 style="font-size:20px;margin-bottom:8px">Appearance</h2><div class="seg" role="radiogroup" aria-label="Theme" style="margin:0">${[['system', 'Match phone'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button role="radio" aria-checked="${t === k}" data-act="theme" data-v="${k}">${l}</button>`).join('')}</div></section>
   <section class="card"><h2 style="font-size:20px">Hardiness zone</h2><p class="note" style="margin:2px 0 8px">Used for winter-hardiness notes on perennials, and to fill in typical frost dates.</p>
   <div class="row" style="align-items:center"><select class="input" data-zone style="flex:0 0 110px">${Object.keys(ZONES).map(z => `<option${z === zone() ? ' selected' : ''}>${z}</option>`).join('')}</select>${(ZONES[zone()][0] !== st.lastFrost || ZONES[zone()][1] !== st.firstFrost) ? `<button class="btn small" data-act="zonedates" style="flex:1 1 auto">Use typical ${esc(zone())} dates (${fmt(md(y, ZONES[zone()][0]))} · ${fmt(md(y, ZONES[zone()][1]))})</button>` : '<span class="note">Frost dates match the zone’s typical dates.</span>'}</div></section>
   <section class="card"><h2 style="font-size:20px">Frost dates</h2><p class="note" style="margin:2px 0 8px">Every date in the planner counts from these. Only month and day are used.</p>
   <div class="row"><label class="field">Last spring frost<input type="date" data-s="lastFrost" value="${y}-${esc(st.lastFrost)}"></label><label class="field">First fall frost<input type="date" data-s="firstFrost" value="${y}-${esc(st.firstFrost)}"></label></div></section>
+  <section class="card"><h2 style="font-size:20px">Weather</h2><p class="note" style="margin:2px 0 6px">Forecast on the Today screen and frost and heat warnings, from the free Open-Meteo.com service. Only your town’s location is sent.</p>
+  <div class="setrow" style="border:0"><span class="tx"><b>${L ? esc(L.name) : 'Weather is off'}</b><span>${L ? `${(+L.lat).toFixed(2)}, ${(+L.lon).toFixed(2)}` : 'Search for your town to turn it on'}</span></span>${L ? '<button class="btn small" data-act="locoff">Turn off</button>' : ''}</div>
+  <div style="display:flex;gap:8px"><input id="locq" class="input" placeholder="Town or ZIP code" aria-label="Town or ZIP code" autocomplete="off"><button class="btn small" data-act="locfind" style="flex:none">Find</button></div><div id="locres" class="list" style="padding:0;margin-top:6px"></div></section>
+  <section class="card" style="padding:2px 14px"><div class="setrow"><span class="tx"><b>Notifications</b><span>${n.daily ? `Daily jobs at ${(nh % 12) || 12}:${String(nmm).padStart(2, '0')} ${nh < 12 ? 'AM' : 'PM'}` : 'Daily jobs off'}${n.frost ? ' · frost and heat warnings' : ''}</span></span><button class="btn small" data-act="notifyopen">Change</button></div></section>
   <section class="card"><h2 style="font-size:20px;margin-bottom:8px">Yard</h2><div class="row"><label class="field">Width (ft)<input type="number" data-y="w" value="${r1(N(Y.w))}"></label><label class="field">Depth (ft)<input type="number" data-y="d" value="${r1(N(Y.d))}"></label></div>
   <div class="row" style="margin-top:8px"><label class="field">North arrow (°)<input type="number" data-y="north" value="${N(Y.north)}"></label><label class="field">Street<input data-y="street" value="${esc(Y.street || '')}"></label></div></section>
   <section class="card"><h2 style="font-size:20px">Import a seed list</h2><p class="note" style="margin:2px 0 8px">From a CSV or Excel (.xlsx) file. You choose which column goes where.</p><button class="btn" data-act="impopen">Import seeds</button></section>
@@ -540,13 +510,15 @@ function settingsView() {
   <div class="row" style="margin-top:6px"><label class="btn" style="cursor:pointer">Restore from file<input type="file" id="rsFile" accept=".json,application/json,text/plain" hidden></label></div>
   <label class="field" style="margin-top:8px">…or paste backup text<textarea id="rsText" class="input" style="min-height:70px"></textarea></label>
   <button class="btn" data-act="restore" style="margin-top:8px">${UI.confirm === 'restore' ? 'Tap again to replace everything' : 'Restore'}</button><p class="note" id="rsNote"></p></section>
+  <p class="note" style="text-align:center">Weather data by <a href="https://open-meteo.com/" style="color:inherit">Open-Meteo.com</a> (CC BY 4.0)</p>
   ${APP ? `<p class="note" style="text-align:center">Garden Planner ${esc(GP.version())}</p>` : ''}</div></div>`;
 }
 
 /* ---------------- overlays ---------------- */
 function backBtn(label) { return `<button class="back" data-act="ovback" aria-label="${esc(label)}"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>`; }
 function plannerOv(b) {
-  const g = gridOf(b), lay = layoutOf(b.id, UI.year), a = acrossOf(b, lay), cells = cellsOf(b, lay, a), ps = inYear(b.id, UI.year).filter(p => !p.perennial);
+  const phs = phasesOf(b.id, UI.year); if (!phs.includes(N(UI.phase))) phs.push(N(UI.phase));
+  const g = gridOf(b), lay = layoutOf(b.id, UI.year, UI.phase), a = acrossOf(b, lay), cells = cellsOf(b, lay, a), ps = inYear(b.id, UI.year).filter(p => !p.perennial && N(p.phase) === N(UI.phase));
   if (UI.tool == null || (UI.tool !== 'erase' && !ps.some(p => p.id === UI.tool))) UI.tool = ps[0] ? ps[0].id : 'erase';
   const side = a <= 2, availH = innerHeight - 330, availW = Math.min(innerWidth, 560);
   const cs = Math.max(42, Math.min(64, side ? Math.min((availH) / g.L - 3, (availW * .42 - 30) / a) : (availW - 60) / a));
@@ -568,13 +540,30 @@ function plannerOv(b) {
     <span class="endlbl">${g.horiz ? 'East end' : 'Back end'}</span></div>`;
   const acrossOpts = []; for (let n = g.full; n >= 1; n--) acrossOpts.push(n);
   return `<div class="ov" role="dialog" aria-label="Plan ${esc(b.name)}"><div class="wrap"><div class="ovhead">${backBtn('Back to yard')}<div style="flex:1;min-width:0"><h1>${esc(b.name)}</h1><p class="sub">${sizeText(b)} · ${esc(UI.year)} · ${used} of ${total} squares</p></div><button class="btn small" data-act="copylast">${UI.confirm === 'copylast' ? 'Replace this year?' : UI.confirm === 'nolast' ? 'Nothing in ' + (UI.year - 1) : 'Copy ' + (UI.year - 1)}</button></div>
+  ${phaseTabs(b, phs)}
   ${g.full > 1 ? `<div class="seg" role="radiogroup" aria-label="Squares across">${acrossOpts.map(n => `<button role="radio" aria-checked="${a === n}" data-act="across" data-n="${n}">${n === g.full ? `Full grid · ${n} across` : n === 1 ? 'Center row · 1 across' : `Centered · ${n} across`}</button>`).join('')}</div>` : ''}
   <div class="planner${side ? '' : ' stack'}">${gridHTML}<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:10px;${side ? '' : 'width:100%'}"><section class="card">${selCard}</section>
-  <section style="display:flex;flex-direction:column;gap:6px"><h3 style="font-size:17px">In this bed</h3>${tots || '<p class="note">No squares planned yet.</p>'}<p class="note">${total - used} squares free</p></section></div></div>
+  <section style="display:flex;flex-direction:column;gap:6px"><h3 style="font-size:17px">${phs.length > 1 ? 'In this crop slot' : 'In this bed'}</h3>${tots || '<p class="note">No squares planned yet.</p>'}<p class="note">${total - used} squares free</p></section>${nextPhaseCard(b, phs)}</div></div>
   <div style="padding:0 16px 12px">${bedIdeasHTML(b)}</div>
   <div class="palette"><p class="note" style="margin:0 14px 8px;font-weight:700">Plant to place</p><div class="tools">${ps.map(p => { const r = info(p); return `<button class="tool" aria-pressed="${UI.tool === p.id}" data-act="tool" data-id="${esc(p.id)}">${icon(r.c, 30)}${esc(r.short)}</button>`; }).join('')}
   <button class="tool" data-act="addplant"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add plant</button>
   <button class="tool" aria-pressed="${UI.tool === 'erase'}" data-act="tool" data-id="erase"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20H9L4 15a2 2 0 010-3l8-8a2 2 0 013 0l5 5a2 2 0 010 3l-8 8"/><path d="M8 10l7 7"/></svg>Eraser</button></div></div></div></div>`;
+}
+function phaseName(b, ph) { const ps = S.plantings.filter(p => p.bedId === b.id && +p.year === +UI.year && !p.perennial && N(p.phase) === ph);
+  if (!ps.length) return null; const main = ps.map(p => ({ p, n: plantCount(p) })).sort((x, z) => z.n - x.n)[0].p; return { c: cropOf(main), more: new Set(ps.map(p => cropOf(p).k)).size - 1 }; }
+function phaseTabs(b, phs) {
+  const real = phs.filter(ph => phaseName(b, ph));
+  if (real.length < 2 && !(N(UI.phase) > 0)) return `<div class="phases"><span class="note" style="align-self:center;padding:0 2px">One crop after another?</span><button class="phase add" data-act="phaseadd" aria-label="Plan a crop for after this one" title="Add a crop after this one">${SVG_I('<path d="M12 5v14M5 12h14"/>', 2.6)}</button></div>`;
+  const tabs = phs.map(ph => { const pn = phaseName(b, ph), w = phaseWin(b.id, UI.year, ph), col = pn ? pn.c.c2 : 'var(--mute)';
+    const when = w.a && w.b ? `${w.a.toLocaleDateString('en-US', { month: 'short' })}–${w.b.toLocaleDateString('en-US', { month: 'short' })}` : 'Not planned';
+    return `<button class="phase" style="--c:${col}" aria-pressed="${N(UI.phase) === ph}" data-act="phase" data-n="${ph}"><b>${pn ? esc(nm(pn.c)) + (pn.more ? ` +${pn.more}` : '') : 'Next crop'}</b><span>${when}</span></button>`; }).join('');
+  return `<div class="phases" role="group" aria-label="Crops in this bed, in order">${tabs}<button class="phase add" data-act="phaseadd" aria-label="Plan a crop for after the last one">${SVG_I('<path d="M12 5v14M5 12h14"/>', 2.6)}</button></div><p class="note" style="margin:0 16px 8px">Each crop starts when the one before it is pulled.</p>`;
+}
+function nextPhaseCard(b, phs) {
+  const i = phs.indexOf(N(UI.phase)), nx = phs[i + 1], cur = phaseWin(b.id, UI.year, N(UI.phase));
+  if (nx != null && phaseName(b, nx)) { const pn = phaseName(b, nx), w = phaseWin(b.id, UI.year, nx); return `<section style="border:1.5px dashed var(--line);border-radius:16px;padding:10px 12px"><span class="note" style="font-weight:800">THEN</span><p style="margin:2px 0 0;font-weight:700">${esc(nm(pn.c))}${w.a ? ' from ' + fmt(w.a) : ''}</p></section>`; }
+  if (cur.b && phaseName(b, N(UI.phase))) return `<section style="border:1.5px dashed var(--line);border-radius:16px;padding:10px 12px"><span class="note" style="font-weight:800">THEN</span><p style="margin:2px 0 0;font-weight:700">Free from about ${fmt(cur.b)}</p><button class="btn small" data-act="phaseadd" style="margin-top:6px">Plan the next crop</button></section>`;
+  return '';
 }
 function sizeOv(b) {
   const W = Math.round(N(b.w) * 12), L = Math.round(N(b.h) * 12), vw = Math.min(innerWidth, 560) - 32;
@@ -601,7 +590,7 @@ function plantOv(p) {
   const lf = (md(Y, st.lastFrost) - F0) / 864e5 / days * 100, ff = (md(Y, st.firstFrost) - F0) / 864e5 / days * 100;
   const vars = uniqV([...myVarieties(c.k), ...c.v]);
   let mini = '';
-  if (b && isBed(b)) { const g = gridOf(b), lay = layoutOf(b.id, Y), a = acrossOf(b, lay), cells = cellsOf(b, lay, a); let n = 0, sq = '';
+  if (b && isBed(b)) { const g = gridOf(b), lay = layoutOf(b.id, +p.year, N(p.phase)), a = acrossOf(b, lay), cells = cellsOf(b, lay, a); let n = 0, sq = '';
     for (let row = 0; row < a; row++) for (let pos = 0; pos < g.L; pos++) { const on = cells[keyOf(g, a, pos, row)] === p.id; if (on) n++; sq += `<span style="border-radius:3px;background:${on ? c.c2 : 'var(--sq)'}"></span>`; }
     mini = `<section class="card" style="margin:12px 16px 0"><div style="display:flex;justify-content:space-between;align-items:baseline"><h2 style="font-size:19px">In ${esc(b.name)}</h2><span class="note">${n} square${n === 1 ? '' : 's'}</span></div><div role="img" aria-label="Squares used in ${esc(b.name)}" style="margin-top:8px;display:grid;grid-template-columns:repeat(${g.L},minmax(0,1fr));grid-auto-rows:${Math.max(14, Math.min(26, 300 / g.L))}px;gap:3px;padding:5px 10px;background:var(--bedEdge);border-radius:${b.round ? 22 : 8}px">${sq}</div><button class="btn small" data-act="openplanner" data-id="${esc(b.id)}" style="margin-top:8px">Open bed plan</button></section>`; }
   return `<div class="ov" role="dialog" aria-label="${esc(r.label)}"><div class="wrap"><div class="ovhead">${backBtn('Back')}<span class="mute" style="font-weight:700">${esc(b ? b.name : '')}</span></div>
@@ -834,7 +823,7 @@ function bedIdeas(b) {
 }
 /* neighbours of one square in the planner */
 function squareNotes(b, k) {
-  const g = gridOf(b), lay = layoutOf(b.id, UI.year), a = acrossOf(b, lay), cells = cellsOf(b, lay, a), pid = cells[k], p = pid && plOf(pid);
+  const g = gridOf(b), lay = layoutOf(b.id, UI.year, UI.phase), a = acrossOf(b, lay), cells = cellsOf(b, lay, a), pid = cells[k], p = pid && plOf(pid);
   if (!p) return '';
   let pos, row; if (k.includes('~')) [pos, row] = k.split('~').map(Number); else { const [cc, rr] = k.split('-').map(Number); pos = g.horiz ? cc : rr; row = g.horiz ? rr : cc; }
   const me = cropOf(p), good = new Set(), bad = new Set();
@@ -1166,14 +1155,361 @@ function migrateYard() {
   }
   return true;
 }
+
+/* ---------------- jobs (the Today screen) ---------------- */
+const day0 = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const lcFirst = t => t ? t.charAt(0).toLowerCase() + t.slice(1) : t;
+const WEEKDAY = d => d.toLocaleDateString('en-US', { weekday: 'short' });
+function plantCount(p) {
+  if (has(p.qty) && +p.qty > 0) return +p.qty;
+  const b = bedOf(p.bedId); if (!b) return 0;
+  if (isRound(b)) return 1;
+  const lay = layoutOf(p.bedId, +p.year, N(p.phase)); if (!lay) return 0;
+  const g = gridOf(b), a = acrossOf(b, lay), cells = cellsOf(b, lay, a), n = Object.values(cells).filter(v => v === p.id).length;
+  if (!n) return 0; const q = perSq(cropOf(p)); return q.per > 1 ? Math.max(1, Math.floor(n / q.per)) : n * q.n;
+}
+const GROUP = { start: 'Start seeds indoors', harden: 'Harden off', out: 'Plant out', sow: 'Sow or plant outside', pick: 'Harvest' };
+const GCOL = { start: 'var(--lilac)', harden: 'var(--gold)', out: 'var(--leaf)', sow: 'var(--leaf)', pick: 'var(--soil)' };
+/* every job the plan implies, with a date */
+function allJobs() {
+  const out = [], yMin = THIS_Y - 1, yMax = THIS_Y + 1;
+  for (const p of S.plantings) {
+    const b = bedOf(p.bedId); if (!b) continue; const r = info(p), c = r.c;
+    if (p.perennial || c.per) {
+      const hv = PERHV[c.k]; if (!hv) continue;
+      for (const y of [THIS_Y, THIS_Y + 1]) if (+p.year <= y) out.push({ id: `${p.id}:pick:${y}`, d: md(y, hv[0]), type: 'pick', name: r.label, title: `${r.label} picking season starts`, detail: b.name, p, b });
+      continue;
+    }
+    const y = +p.year; if (y < yMin || y > yMax) continue;
+    const P = plan(p), n = plantCount(p), lab = r.label, later = N(p.phase) > 0;
+    const add = (d, type, title, detail) => { if (d) out.push({ id: `${p.id}:${type}`, d: day0(d), type, name: lab, title, detail, p, b }); };
+    add(P.start, 'start', `Start ${lcFirst(lab)} indoors`, `${n ? `${Math.ceil(n * 1.5)} cells for ${n} plant${n === 1 ? '' : 's'} · ` : ''}${b.name}`);
+    if (P.start && P.out) add(addD(P.out, -14), 'harden', `Start hardening off ${lcFirst(lab)}`, `${b.name} · a few hours outside each day · plant out ${fmt(P.out)}`);
+    if (P.out) add(P.out, 'out', `Plant out ${lcFirst(lab)}`, `${b.name}${later ? ' · after the crop before it comes out' : ''}${n ? ` · ${n} plant${n === 1 ? '' : 's'}` : ''}`);
+    if (P.sow) add(P.sow, 'sow', c.sf != null ? `Plant ${lcFirst(lab)}` : `Sow ${lcFirst(lab)} outside`, `${b.name}${later ? ' · after the crop before it comes out' : ''}`);
+    if (P.hs) add(P.hs, 'pick', `${lab} ready to pick, roughly`, b.name);
+  }
+  return out.sort((a, z) => a.d - z.d || a.type.localeCompare(z.type));
+}
+function jobBuckets() {
+  const t = day0(new Date()), jobs = allJobs(), due = [], soon = [], week = [];
+  for (const j of jobs) {
+    const dd = Math.round((j.d - t) / 864e5);
+    if (j.type === 'harden') { if (dd <= 0 && dd > -14 && (dd === 0 || !S.done[j.id])) due.push({ ...j, prog: 1 - dd }); else if (dd >= 1 && dd <= 3) soon.push(j); else if (dd >= 4 && dd <= 10) week.push(j); continue; }
+    if (dd <= 0 && dd >= -14 && (dd === 0 || !S.done[j.id])) due.push({ ...j, late: j.type === 'pick' ? 0 : -dd });
+    else if (dd >= 1 && dd <= 3) soon.push(j);
+    else if (dd >= 4 && dd <= 10) week.push(j);
+  }
+  const next = jobs.find(j => j.d > addD(t, 10));
+  return { t, due, soon, week, next };
+}
+/* ---------------- weather (Open-Meteo, free, no key) ---------------- */
+const WKEY = 'gp-weather';
+const wxCache = () => { try { return JSON.parse(localStorage.getItem(WKEY) || 'null'); } catch (e) { return null; } };
+let wxBusy = false;
+async function wxRefresh(force) {
+  const L = loc(); if (!L || wxBusy) return; const c = wxCache();
+  if (!force && c && Math.abs(c.lat - L.lat) < .01 && Math.abs(c.lon - L.lon) < .01 && Date.now() - c.at < 3 * 3600e3) return;
+  wxBusy = true;
+  try {
+    const u = `https://api.open-meteo.com/v1/forecast?latitude=${L.lat}&longitude=${L.lon}&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,weather_code&temperature_unit=fahrenheit&precipitation_unit=inch&timezone=auto&forecast_days=7`;
+    const r = await fetch(u); if (!r.ok) throw new Error('wx');
+    const j = await r.json(), d = j.daily;
+    const days = d.time.map((tm, i) => ({ date: tm, hi: Math.round(d.temperature_2m_max[i]), lo: Math.round(d.temperature_2m_min[i]), rain: +d.precipitation_sum[i] || 0, code: d.weather_code[i] }));
+    localStorage.setItem(WKEY, JSON.stringify({ at: Date.now(), lat: L.lat, lon: L.lon, days }));
+    if (UI.tab === 'today' && !UI.ov && !UI.bs) render();
+  } catch (e) {} finally { wxBusy = false; }
+}
+function wxDays() { const c = wxCache(), L = loc(); if (!c || !L || Math.abs(c.lat - L.lat) > .01 || Math.abs(c.lon - L.lon) > .01) return [];
+  const t = ymd(new Date()); return (c.days || []).filter(d => d.date >= t); }
+const SKY = c => c === 0 ? 'Clear' : c <= 2 ? 'Some sun' : c === 3 ? 'Clouds' : c <= 48 ? 'Fog' : c <= 57 ? 'Drizzle' : c <= 67 ? 'Rain' : c <= 77 ? 'Snow' : c <= 82 ? 'Showers' : c <= 86 ? 'Snow' : 'Storms';
+const dOf = s => { const [y, m, dd] = s.split('-').map(Number); return new Date(y, m - 1, dd); };
+/* tender plants outside on a given day: planted out (or hardening off) and not finished */
+const TENDER = c => (c.t != null && c.t > 0) || (c.s != null && c.s > 0) || ['Fruiting veg', 'Squash & melons'].includes(c.cat) || c.k === 'basil';
+const HEATY = c => c.cat === 'Leafy greens' || ['pea', 'cilantro', 'spinach', 'radish', 'broccoli', 'cauliflower', 'cabbage'].includes(c.k);
+function outsideOn(date, test) {
+  const res = [];
+  for (const p of S.plantings) {
+    if (p.perennial) continue; const c = cropOf(p); if (!test(c)) continue; const P = plan(p), go = P.out || P.sow; if (!go || !P.he) continue;
+    const hard = P.start && P.out ? addD(P.out, -14) : null, b = bedOf(p.bedId);
+    if (date >= day0(go) && date <= P.he) res.push(`${lcFirst(nm(c))}${b ? ' in ' + b.name : ''}`);
+    else if (hard && date >= day0(hard) && date < day0(P.out)) res.push(`${lcFirst(nm(c))} (hardening off)`);
+  }
+  return [...new Set(res)];
+}
+const listText = a => a.length <= 2 ? a.join(' and ') : `${a.slice(0, 2).join(', ')} and ${a.length - 2} more`;
+function wxNotes(B) {
+  const days = wxDays().slice(0, 5), notes = []; if (!days.length) return notes;
+  const fi = days.findIndex((d, i) => i >= 1 && i <= 3 && d.lo <= 33);
+  if (fi > 0) { const eve = dOf(days[fi - 1].date), who = outsideOn(eve, TENDER); if (who.length) notes.push({ k: 'frost', t: `Frost risk ${fi === 1 ? 'tonight' : WEEKDAY(eve) + ' night'}: low of ${days[fi].lo}°F. Cover or bring in ${listText(who)}.` }); }
+  const outs = [...B.due, ...B.soon, ...B.week].filter(j => j.type === 'out' && TENDER(cropOf(j.p)) && j.d <= addD(B.t, 7));
+  const cold = Math.min(...days.map(d => d.lo));
+  if (outs.length && cold < 50) notes.push({ k: 'frost', t: `Nights still drop to ${cold}°F this week. Tender plants like ${listText([...new Set(outs.map(j => lcFirst(nm(cropOf(j.p)))))])} do best once nights stay above 50°F.` });
+  const hot = days.slice(0, 3).find(d => d.hi >= 90);
+  if (hot) { const who = outsideOn(dOf(hot.date), HEATY); if (who.length) notes.push({ k: 'heat', t: `Hot ${WEEKDAY(dOf(hot.date))}: ${hot.hi}°F. Shade and water ${listText(who)}.` }); }
+  const wet = days.slice(0, 2).find(d => d.rain >= .5);
+  if (wet && outsideOn(dOf(wet.date), () => true).length) notes.push({ k: 'rain', t: `About ${wet.rain.toFixed(1)} in of rain ${dOf(wet.date).getTime() === day0(new Date()).getTime() ? 'today' : WEEKDAY(dOf(wet.date))}, so you can skip watering.` });
+  return notes;
+}
+const ICO = {
+  frost: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--sky)" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 2v20M4.9 6l14.2 12M4.9 18L19.1 6M9 3.5l3 2.5 3-2.5M9 20.5l3-2.5 3 2.5"/></svg>',
+  heat: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--warn)" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+  rain: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--sky)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 15a4 4 0 0 0-4-6 6 6 0 0 0-11.7 2A3.5 3.5 0 0 0 5 18h11"/><path d="M8 21l1-2M12 21l1-2M16 21l1-2"/></svg>',
+  bell: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>',
+  gear: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+  tick: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+};
+function hdrBtns() { return `<div class="hbtns"><button class="hbtn" data-act="notifyopen" aria-label="Notifications">${ICO.bell}</button><button class="hbtn" data-act="settingsopen" aria-label="Settings">${ICO.gear}</button></div>`; }
+function frostStat(t) {
+  const st = sett(); let d = md(t.getFullYear(), st.lastFrost), lab = 'LAST FROST';
+  if (t > d) { d = md(t.getFullYear(), st.firstFrost); lab = 'FIRST FROST'; if (t > d) { d = md(t.getFullYear() + 1, st.lastFrost); lab = 'LAST FROST'; } }
+  const n = Math.round((d - t) / 864e5), txt = n === 0 ? 'Today' : n < 14 ? `${n} day${n === 1 ? '' : 's'}` : `${Math.round(n / 7)} weeks`;
+  return `<div class="stat2"><small>${lab}</small><b>${txt}</b><span>${fmt(d)} · zone ${esc(zone())}</span></div>`;
+}
+function jobRow(j, showDate) {
+  const done = !!S.done[j.id], c = cropOf(j.p);
+  const when = showDate ? `${WEEKDAY(j.d)}, ${fmt(j.d)} · ` : (j.prog > 1 ? `Day ${j.prog} of 14 · ` : j.late ? `<span class="late">${j.late} day${j.late === 1 ? '' : 's'} late</span> · ` : '');
+  return `<div class="task${done ? ' done' : ''}"><button class="check" role="checkbox" aria-checked="${done}" aria-label="Done: ${esc(j.title)}" data-act="jobdone" data-id="${esc(j.id)}">${done ? ICO.tick : ''}</button>
+  <span class="tico" style="background:${tint(c.c2, 24)}">${icon(c, 28)}</span><span class="tx"><b>${esc(showDate === 'title' ? j.title : (showDate ? j.title : j.name))}</b><span>${when}${esc(j.detail)}</span></span></div>`;
+}
+function todayView() {
+  const B = jobBuckets(), t = B.t, days = wxDays().slice(0, 5), L = loc();
+  const dueOpen = B.due.filter(j => !S.done[j.id]).length;
+  let h = `<div class="wrap"><header class="top" style="align-items:flex-start"><div><span class="eyebrow">${t.toLocaleDateString('en-US', { weekday: 'short', month: 'long', day: 'numeric', year: 'numeric' })}</span><h1>Today</h1></div>${hdrBtns()}</header>
+  <div class="stats">${frostStat(t)}<div class="stat2"><small>TODAY</small><b>${B.due.length ? `${B.due.length - dueOpen} of ${B.due.length} done` : 'Nothing due'}</b><span>${B.soon.length + B.week.length} more coming up</span></div></div>`;
+  if (days.length) h += `<section class="wx" aria-label="Forecast">${days.map(d => { const dt = dOf(d.date), fz = d.lo <= 32; return `<div class="wxd${fz ? ' cold' : ''}"><small>${dt.getTime() === t.getTime() ? 'Today' : WEEKDAY(dt)}</small><b>${d.hi}°</b><span class="lo">${d.lo}°${fz ? ' frost' : ''}</span><span class="sky2">${SKY(d.code)}</span></div>`; }).join('')}</section>`;
+  else if (!L) h += `<button class="empty" data-act="settingsopen" style="display:block;width:calc(100% - 32px);text-align:left;border:1px solid var(--line)"><b>Add your location for the forecast</b><span class="note" style="display:block">Settings › Weather</span></button>`;
+  for (const n of wxNotes(B)) h += `<div class="wxnote${n.k === 'heat' ? ' heat' : ''}" role="note">${ICO[n.k] || ICO.frost}<span>${esc(n.t)}</span></div>`;
+  h += `<h2 class="sech">Due today</h2>`;
+  if (B.due.length) {
+    const groups = {}; B.due.forEach(j => (groups[j.type] = groups[j.type] || []).push(j));
+    h += `<section class="tcard">${['start', 'harden', 'out', 'sow', 'pick'].filter(k => groups[k]).map(k => `<h3 style="color:${GCOL[k]}">${GROUP[k]}</h3>${groups[k].map(j => jobRow(j, false)).join('')}`).join('')}</section>`;
+  } else h += `<div class="empty"><b>Nothing to do today.</b><span class="note" style="display:block">${B.next ? `Next up: ${esc(B.next.title)} on ${fmt(B.next.d)}.` : 'Plan some beds and the jobs show up here.'}</span></div>`;
+  if (B.soon.length) h += `<h2 class="sech">Next few days</h2><section class="tcard">${B.soon.map(j => jobRow(j, true)).join('')}</section>`;
+  if (B.week.length) h += `<h2 class="sech">Next week</h2><div class="later">${B.week.slice(0, 6).map(j => `<button class="lcard" data-act="jobopen" data-id="${esc(j.p.id)}"><small>${WEEKDAY(j.d).toUpperCase()}, ${fmt(j.d).toUpperCase()}</small><b>${esc(j.title)}</b><span>${esc(j.b.name)}</span></button>`).join('')}</div>${B.week.length > 6 ? `<p class="note" style="margin:0 16px 10px">…and ${B.week.length - 6} more in the Season tab.</p>` : ''}`;
+  if (days.length) h += `<p class="note" style="margin:6px 16px 16px">Forecast for ${esc(L ? L.name : '')} from <a href="https://open-meteo.com/" style="color:inherit">Open-Meteo.com</a></p>`;
+  return h + '</div>';
+}
+/* ---------------- notification schedule handed to Android ---------------- */
+function pushSchedule() {
+  if (!APP || !window.GP || typeof GP.setSchedule !== 'function') return;
+  const t = day0(new Date()), jobs = allJobs(), days = {};
+  for (let i = 0; i < 15; i++) {
+    const d = addD(t, i), k = ymd(d);
+    const js = jobs.filter(j => j.d.getTime() === d.getTime() && !S.done[j.id]).map(j => ({ id: j.id, text: j.title + (j.type === 'start' || j.type === 'out' ? ' · ' + j.b.name : '') }));
+    days[k] = { jobs: js, tender: outsideOn(d, TENDER), heat: outsideOn(addD(d, 1), HEATY) };
+  }
+  const L = loc(), n = notifyS();
+  try { GP.setSchedule(JSON.stringify({ ...n, lat: L ? L.lat : null, lon: L ? L.lon : null, days })); } catch (e) {}
+}
+function takeNotifDone() {
+  if (!APP || !window.GP || typeof GP.takeDone !== 'function') return false;
+  try { const ids = JSON.parse(GP.takeDone() || '[]'); if (!ids.length) return false; ids.forEach(id => { S.done[id] = 1; }); return true; } catch (e) { return false; }
+}
+window.gpResume = () => { let ch = takeNotifDone(); if (ch) save(); wxRefresh(false); if (UI.tab === 'today' && !UI.ov && !UI.bs) render(); };
+window.__gpNotify = ok => { UI.notifyPerm = ok ? 'granted' : 'denied'; if (UI.ov && UI.ov.t === 'notify') renderOv(); };
+function notifyOv() {
+  const n = notifyS(), perm = APP && window.GP && GP.notifyStatus ? (UI.notifyPerm || GP.notifyStatus()) : 'web';
+  const row = (k, name, detail) => `<div class="setrow"><span class="tx"><b>${name}</b><span>${detail}</span></span><button class="sw" role="switch" aria-checked="${!!n[k]}" aria-label="${name}" data-act="ntoggle" data-k="${k}"></button></div>`;
+  return `<div class="ov" role="dialog" aria-label="Notifications"><div class="wrap"><div class="ovhead">${backBtn('Back')}<h1>Notifications</h1></div>
+  ${perm === 'denied' ? `<div class="wxnote heat" style="margin-top:0">${ICO.bell}<span>Notifications are turned off for Garden Planner in Android settings. <button class="btn small" data-act="nsettings" style="margin-top:6px">Open Android settings</button></span></div>` : ''}
+  ${perm === 'web' ? '<p class="note" style="margin:0 16px 8px">Notifications work in the phone app.</p>' : ''}
+  ${perm === 'ask' ? `<div class="wxnote" style="margin:0 16px 10px">${ICO.bell}<span>Android needs your OK before the app can send notifications. <button class="btn small" data-act="nask" style="margin-top:6px">Allow notifications</button></span></div>` : ''}
+  <section class="card" style="margin:0 16px;padding:2px 14px">${row('daily', 'Daily jobs list', 'One notification with that day’s jobs')}${row('skip', 'Skip days with nothing to do', 'No notification on empty days')}${row('frost', 'Frost and heat warnings', 'From the forecast, only when plants are out')}${row('weekly', 'Sunday preview', 'The week ahead, every Sunday')}
+  <div class="setrow"><span class="tx"><b>Time</b><span>When the daily list arrives</span></span><input type="time" class="input" data-ntime value="${esc(n.time)}" style="width:156px;flex:none;padding-right:8px"></div></section>
+  <p class="note" style="margin:10px 18px 0">Jobs come from your frost dates and bed plans. Frost and heat warnings check the free Open-Meteo forecast for ${esc(loc() ? loc().name : 'your yard')} each evening; with no connection there are no warnings.</p></div></div>`;
+}
+
+/* ---------------- seed box ---------------- */
+const SEEDCATS = [['All', 'All'], ['pep', 'Peppers'], ['tom', 'Tomatoes'], ['Flowers', 'Flowers'], ['un', 'Unplanned']];
+function seedPlanned(k, v) { v = (v || '').toLowerCase(); return S.plantings.some(p => (+p.year === +UI.year || (p.perennial && +p.year <= +UI.year)) && cropOf(p).k === k && (!v || (info(p).v || '').toLowerCase() === v)); }
+function seedGroups() {
+  const q = deacc(UI.seedQ).trim().toLowerCase(), cat = UI.seedCat, groups = {};
+  for (const sd of S.seeds) {
+    if (sd.custom) continue; const k = seedKey(sd), c = k && CROP[k]; if (!c) continue;
+    if (cat === 'pep' && k !== 'pepper' && k !== 'hotpepper') continue;
+    if (cat === 'tom' && k !== 'tomato') continue;
+    if (cat === 'Flowers' && c.cat !== 'Flowers') continue;
+    if (cat === 'un' && seedPlanned(k, sd.variety)) continue;
+    if (q && !deacc([c.n, c.a, sd.variety, sd.source, sd.notes].join(' ')).toLowerCase().includes(q)) continue;
+    (groups[k] = groups[k] || []).push(sd);
+  }
+  return Object.entries(groups).map(([k, list]) => ({ c: CROP[k], list: list.sort(byHeat) })).sort((a, z) => a.c.n.localeCompare(z.c.n));
+}
+function seedsView() {
+  const total = S.seeds.filter(s => !s.custom).length, mine = UI.seedMode !== 'all';
+  let h = `<div class="wrap"><header class="top"><div><h1>Seed box</h1><p class="sub">${total} varieties · ${new Set(S.seeds.filter(s => !s.custom).map(seedKey).filter(Boolean)).size} plants</p></div><button class="btn small" data-act="impopen">Import</button></header>
+  <div class="seg" role="radiogroup" aria-label="Show" style="margin:4px 16px 10px"><button role="radio" aria-checked="${mine}" data-act="seedmode" data-v="mine">My seeds</button><button role="radio" aria-checked="${!mine}" data-act="seedmode" data-v="all">All plants</button></div>`;
+  if (!mine) return h + `<div style="padding:0 16px 6px;display:flex;gap:8px"><input class="input" id="psearch" type="search" placeholder="Search: tomato, garlic, ‘Sungold’…" value="${esc(UI.q)}" aria-label="Search plants"><button class="btn small green" data-act="newcrop" style="flex:none">＋ Your own</button></div>
+  <div class="chips">${catChips(UI.cat, 'cat')}</div><div style="padding:0 16px">${filterBar('pl')}</div><div id="plist">${cropListHTML('pl', 'crop')}</div></div>`;
+  h += `<div style="padding:0 16px 6px"><input class="input" id="ssearch" type="search" placeholder="Search seeds, e.g. Sungold" value="${esc(UI.seedQ)}" aria-label="Search seeds"></div>
+  <div class="chips">${SEEDCATS.map(([k, l]) => `<button class="chip" aria-pressed="${UI.seedCat === k}" data-act="seedcat" data-c="${k}">${l}</button>`).join('')}</div><div id="slist">${seedListHTML()}</div></div>`;
+  return h;
+}
+function seedListHTML() {
+  const G = seedGroups(), old = S.seeds.filter(s => !s.custom && /^\d{4}$/.test(String(s.year || '')) && +s.year <= THIS_Y - 4);
+  let h = '';
+  if (old.length && UI.seedCat === 'All' && !UI.seedQ) h += `<div class="warncard"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--goldInk)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;margin-top:1px"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/></svg><div><b style="font-size:16px">${old.length} packet${old.length === 1 ? ' is' : 's are'} 4+ years old</b><span class="note" style="display:block">Try 10 seeds on a damp paper towel before you count on them.</span></div></div>`;
+  const own = S.seeds.filter(s => s.custom);
+  if (!G.length && !own.length) return h + `<div class="empty"><b>${S.seeds.length ? 'No seeds match.' : 'No seeds yet.'}</b><span class="note" style="display:block">${S.seeds.length ? 'Try another word or filter.' : 'Import your seed list, or add varieties from a plant in All plants.'}</span></div>`;
+  for (const g of G) {
+    const open = UI.expanded[g.c.k] || UI.seedQ, show = open ? g.list : g.list.slice(0, 3), hot = g.list.some(s => has(s.heat));
+    h += `<section class="sgroup"><div class="sgh"><button data-act="crop" data-k="${g.c.k}">${esc(g.c.n)}</button><span class="note">${g.list.length}${hot ? ' · hottest first' : ''}</span></div>
+    ${show.map(sd => { const pl = seedPlanned(g.c.k, sd.variety), line = seedLine(sd);
+      return `<div class="srow"><span class="sx"><button data-act="crop" data-k="${g.c.k}">${isAtom(sd) ? '<span class="atom">☢</span>' : ''}${esc(sd.variety || 'No variety listed')}${badges(sd)}</button><span>${esc(line || (pl ? 'In the ' + UI.year + ' plan' : 'Not planned yet'))}</span></span>${pl ? '<span class="planned">Planned</span>' : `<button class="btn small" data-act="seedplant" data-k="${g.c.k}" data-v="${esc(sd.variety || '')}">Plant</button>`}</div>`; }).join('')}
+    ${g.list.length > 3 && !UI.seedQ ? `<button class="morebtn" data-act="seedmore" data-k="${g.c.k}">${open ? 'Show fewer' : `Show all ${g.list.length}`}</button>` : ''}</section>`;
+  }
+  if (own.length && (UI.seedCat === 'All' || UI.seedCat === 'un')) h += `<section class="sgroup"><div class="sgh"><b style="font-size:18px">Your own plants</b><span class="note">${own.length}</span></div>${own.map(sd => `<div class="srow"><span class="sx"><button data-act="crop" data-k="my:${esc(sd.id)}">${esc(sd.cropName || sd.variety)}</button><span>${esc(sd.notes || 'Added by you')}</span></span></div>`).join('')}</section>`;
+  return h;
+}
+/* ---------------- season calendar ---------------- */
+function phaseSegs(b, Y) {
+  /* one bar per crop slot: dashed while indoors, solid growing, gold edge while picking */
+  const out = [], y0 = new Date(Y, 0, 1), span = (new Date(Y + 1, 0, 1) - y0) / 864e5, pct = d => Math.max(0, Math.min(100, (d - y0) / 864e5 / span * 100));
+  const push = (a, z, col, kind, title) => { if (!a || !z || z <= y0 || a >= new Date(Y + 1, 0, 1)) return; const l = pct(a), r = pct(z); if (r - l < .4) return; out.push({ l, w: r - l, col, kind, title }); };
+  const carry = S.plantings.filter(p => p.bedId === b.id && +p.year === Y - 1 && !p.perennial);
+  for (const p of carry) { const P = plan(p); if (P.he && P.he > y0) { const c = cropOf(p); push(y0, P.hs && P.hs > y0 ? P.hs : y0, c.c2, 'g', nm(c)); if (P.hs) push(P.hs > y0 ? P.hs : y0, P.he, c.c2, 'p', nm(c) + ' harvest'); } }
+  const per = inYear(b.id, Y).filter(p => p.perennial || cropOf(p).per);
+  for (const p of per) { const c = cropOf(p), P = plan(p, Y); push(y0, new Date(Y, 11, 31), c.c1, 'per', nm(c)); if (P.hs) push(P.hs, P.he, c.c2, 'p', nm(c) + ' picking'); }
+  for (const ph of phasesOf(b.id, Y)) {
+    const ps = S.plantings.filter(p => p.bedId === b.id && +p.year === Y && !p.perennial && !cropOf(p).per && N(p.phase) === ph); if (!ps.length) continue;
+    const main = ps.map(p => ({ p, n: plantCount(p) })).sort((a, z) => z.n - a.n)[0].p, c = cropOf(main), w = phaseWin(b.id, Y, ph);
+    let hs = null; ps.forEach(p => { const P = plan(p); if (P.hs && (!hs || P.hs < hs)) hs = P.hs; });
+    if (w.ind && w.a) push(w.ind, w.a, c.c2, 'i', nm(c) + ' indoors');
+    if (w.a) push(w.a, hs || w.b, c.c2, 'g', nm(c)); if (hs) push(hs, w.b, c.c2, 'p', nm(c) + ' picking');
+  }
+  return out;
+}
+function segStyle(s) { return s.kind === 'i' ? `top:auto;bottom:0;height:0;border-radius:0;background:transparent;border-top:3px dashed ${s.col}` : s.kind === 'per' ? `background:color-mix(in srgb,${s.col} 35%,transparent)` : `background:${s.col}${s.kind === 'p' ? ';box-shadow:inset 0 -5px 0 #E2B13C' : ''}`; }
+function bedSub(b, Y) { const names = []; for (const ph of phasesOf(b.id, Y)) { const ps = S.plantings.filter(p => p.bedId === b.id && +p.year === Y && !p.perennial && N(p.phase) === ph); if (ps.length) names.push([...new Set(ps.map(p => nm(cropOf(p))))].slice(0, 2).join(' + ')); }
+  const per = inYear(b.id, Y).filter(p => p.perennial).map(p => nm(cropOf(p))); return [...per, ...names].join(' → '); }
+function calendarView() {
+  const Y = +UI.year, st = sett(), y0 = new Date(Y, 0, 1), span = (new Date(Y + 1, 0, 1) - y0) / 864e5, pc = d => ((d - y0) / 864e5 / span * 100).toFixed(2);
+  const byBed = UI.calMode !== 'task';
+  let h = `<div class="wrap"><header class="top"><div><h1>${Y} season</h1><p class="sub">Frost ${fmt(md(Y, st.lastFrost))} and ${fmt(md(Y, st.firstFrost))} · zone ${esc(zone())}</p></div>${yearSelect('yearC')}</header>
+  <div class="seg" role="radiogroup" aria-label="Group by" style="margin:2px 16px 10px"><button role="radio" aria-checked="${byBed}" data-act="calmode" data-v="bed">By bed</button><button role="radio" aria-checked="${!byBed}" data-act="calmode" data-v="task">By job</button></div>`;
+  if (byBed) {
+    const rows = S.beds.map(b => ({ b, segs: phaseSegs(b, Y) })).filter(r => r.segs.length);
+    const today = new Date(), showT = today >= y0 && today < new Date(Y + 1, 0, 1);
+    h += `<section class="cal"><div style="display:grid;grid-template-columns:90px minmax(0,1fr);column-gap:8px"><span></span><div class="months" style="margin:0 0 4px">${'JFMAMJJASOND'.split('').map(m => `<span>${m}</span>`).join('')}</div></div>
+    ${rows.length ? rows.map(r => `<button class="calrow" data-act="openplanner" data-id="${esc(r.b.id)}" aria-label="${esc(r.b.name)}: ${esc(bedSub(r.b, Y))}"><span class="nmc"><b>${esc(r.b.name)}</b><span>${esc(bedSub(r.b, Y) || ' ')}</span></span><span class="track">${r.segs.map(s => `<span class="sg" title="${esc(s.title)}" style="left:${s.l.toFixed(2)}%;width:${s.w.toFixed(2)}%;${segStyle(s)}"></span>`).join('')}<i class="fl" style="left:${pc(md(Y, st.lastFrost))}%"></i><i class="fl" style="left:${pc(md(Y, st.firstFrost))}%"></i>${showT ? `<i class="td" style="left:${pc(today)}%"></i>` : ''}</span></button>`).join('') : '<p class="note" style="margin:8px 4px">Nothing planned for this season yet. Open a bed on the Yard tab to plan it.</p>'}
+    <div class="legend" style="margin-top:10px"><span><i style="height:0;border-top:3px dashed var(--mute);border-radius:0;background:transparent"></i>Indoors</span><span><i style="background:var(--mute)"></i>Growing</span><span><i style="background:var(--mute);box-shadow:inset 0 -4px 0 #E2B13C"></i>Picking</span><span><i style="border-left:2px dashed var(--sky);border-radius:0;width:2px"></i>Frost</span>${showT ? '<span><i style="border-left:2px solid var(--ink);border-radius:0;width:2px"></i>Today</span>' : ''}</div></section>`;
+    const gaps = []; for (const b of S.beds) { if (isRound(b)) continue; const notes = bedIdeas(b).notes.filter(n => n.ks && /^Free from/.test(n.t)); if (notes.length) gaps.push({ b, n: notes[0] }); }
+    if (gaps.length && Y >= THIS_Y) h += `<h2 class="sech" style="margin-top:14px">Gaps to fill</h2>${gaps.map(g => `<div class="gap"><b>${esc(g.b.name)}: ${esc(lcFirst(g.n.t))}</b>${ideaChips(g.n.ks, g.b.id)}</div>`).join('')}`;
+    return h + '</div>';
+  }
+  const jobs = allJobs().filter(j => j.d.getFullYear() === Y), months = {};
+  jobs.forEach(j => { const k = j.d.getMonth(); (months[k] = months[k] || []).push(j); });
+  h += Object.keys(months).length ? Object.entries(months).map(([m, js]) => `<h2 class="sech">${new Date(Y, +m, 1).toLocaleDateString('en-US', { month: 'long' })}</h2><section class="tcard">${js.map(j => jobRow(j, true)).join('')}</section>`).join('') : '<div class="empty"><b>No jobs this season yet.</b></div>';
+  return h + '</div>';
+}
+
+/* ---------------- yard: full-screen map, view and edit modes ---------------- */
+const SVG_I = (d, w = 2.2) => `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+function seasonStrip(b, Y) {
+  const segs = phaseSegs(b, Y).filter(s => s.kind !== 'per'), t = new Date(), y0 = new Date(Y, 0, 1), span = (new Date(Y + 1, 0, 1) - y0) / 864e5;
+  if (!segs.length) return '';
+  const showT = t >= y0 && t < new Date(Y + 1, 0, 1);
+  /* label each crop once, on its growing bar */
+  return `<div class="strip" role="img" aria-label="${esc(b.name)} through ${Y}: ${esc(bedSub(b, Y))}">${segs.map(s => `<span class="${s.kind === 'i' ? 'ind' : ''}" style="--c:${s.col};left:${s.l.toFixed(2)}%;width:${s.w.toFixed(2)}%;${s.kind === 'i' ? '' : `background:${s.col};`}${s.kind === 'p' ? 'box-shadow:inset 0 -5px 0 #E2B13C;' : ''}"></span>`).join('')}${showT ? `<i style="left:${((t - y0) / 864e5 / span * 100).toFixed(2)}%"></i>` : ''}</div>
+  <div class="months">${'JFMAMJJASOND'.split('').map(m => `<span>${m}</span>`).join('')}</div>`;
+}
+function editBar() {
+  return `<div class="editbar"><div style="flex:1;min-width:0;display:flex;flex-direction:column"><h1>Editing layout</h1><span>${UI.sel ? 'Drag to move · pinch to zoom' : 'Tap something to move or resize it'}</span></div>
+  <button class="ebtn" data-act="undo" aria-label="Undo"${UNDO.length ? '' : ' disabled'}>${SVG_I('<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>', 2.4)}</button><button class="ebtn solid" data-act="editdone">Done</button></div>`;
+}
+function yardTop() {
+  if (UI.edit) return editBar();
+  return `<div class="ytop"><label class="ysearch">${SVG_I('<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>')}<input id="ysearch" type="search" placeholder="Search beds and plants" value="${esc(UI.search)}" aria-label="Search beds and plants" autocomplete="off"></label>
+  <button class="fbtn" data-act="layers" aria-label="Map options" aria-expanded="${!!UI.layers}">${SVG_I('<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>', 2)}</button></div>
+  <div id="yresults">${searchResults()}</div>
+  ${UI.layers ? `<div class="layers" role="dialog" aria-label="Map options"><div class="vwrap" role="radiogroup" aria-label="Map view">${[['back', 'Backyard'], ['front', 'Front yard'], ['all', 'Whole yard']].map(([k, l]) => `<button class="vchip" role="radio" aria-pressed="${UI.view === k}" aria-checked="${UI.view === k}" data-act="view" data-v="${k}">${l}</button>`).join('')}</div>
+  <div class="setrow" style="padding:4px 0"><span class="tx"><b>Sun &amp; shade</b></span><button class="sw" role="switch" aria-checked="${UI.sun}" aria-label="Show sun and shade" data-act="sun"></button></div>
+  <div class="setrow" style="padding:4px 0"><span class="tx"><b>Season</b></span>${yearSelect('yearY')}</div></div>` : ''}`;
+}
+function searchResults() {
+  const q = deacc(UI.search).trim().toLowerCase(); if (!q || UI.edit) return '';
+  const res = [];
+  for (const b of S.beds) { const plants = inYear(b.id, UI.year).map(p => info(p).label); const hit = deacc(b.name).toLowerCase().includes(q) ? '' : plants.find(l => deacc(l).toLowerCase().includes(q));
+    if (hit !== undefined) res.push({ t: 'bed', id: b.id, nm: b.name, ds: hit ? `Has ${hit}` : (plants.join(', ') || sizeText(b)) }); }
+  for (const f of yard().features) if (f.label && deacc(f.label).toLowerCase().includes(q)) res.push({ t: 'feat', id: f.id, nm: f.label, ds: FKIND[f.kind] || '' });
+  return `<div class="results" role="listbox" aria-label="Search results">${res.length ? res.slice(0, 8).map(r => `<button role="option" data-act="sresult" data-t="${r.t}" data-id="${esc(r.id)}"><b>${esc(r.nm)}</b><span>${esc(r.ds)}</span></button>`).join('') : '<p class="note" style="margin:10px 12px">Nothing matches.</p>'}</div>`;
+}
+function yardView() {
+  const arrow = (dx, dy, lab, d) => `<button data-act="nudgeit" data-dx="${dx}" data-dy="${dy}" aria-label="Nudge ${lab} 3 inches">${SVG_I(`<path d="${d}"/>`, 2.6)}</button>`;
+  const sel = UI.sel && findItem(UI.sel.t, UI.sel.id), canMove = UI.edit && sel && !sel.locked;
+  return `<div class="yardwrap${UI.edit ? ' editing' : ''}${UI.layers || (UI.search || '').trim() ? ' popped' : ''}" id="yardwrap"><div class="mapbox${UI.edit ? ' placing' : ''}" id="mapbox"><svg id="map" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Map of the yard. Drag to move around, pinch to zoom."></svg></div>
+  ${yardTop()}
+  <div class="mapctl"><button data-act="zin" aria-label="Zoom in">+</button><button data-act="zout" aria-label="Zoom out">−</button><button data-act="zfit" aria-label="Show the whole view" style="font-size:18px">⤢</button></div>
+  ${canMove ? `<div class="npad">${arrow(0, -1, 'up', 'M6 15l6-6 6 6')}${arrow(-1, 0, 'left', 'M15 6l-6 6 6 6')}${arrow(1, 0, 'right', 'M9 6l6 6-6 6')}${arrow(0, 1, 'down', 'M6 9l6 6 6-6')}</div>` : ''}
+  ${UI.edit ? `<button class="pillbtn" data-act="addmenu">${SVG_I('<path d="M12 5v14M5 12h14"/>', 2.6)}Add to map</button>` : `<button class="pillbtn" data-act="editlayout">${SVG_I('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>')}Edit layout</button>`}
+  <section class="ysheet${UI.sheetBig ? ' big' : ''}" id="ysheet" aria-label="Details"><button class="grabbtn" data-act="sheetsize" aria-label="${UI.sheetBig ? 'Make the panel smaller' : 'Make the panel bigger'}"><span class="grab-h" style="margin:8px auto 0"></span></button>${sheetBody()}</section></div>`;
+}
+function sizeYard() {
+  const w = $('#yardwrap'), sh = $('#ysheet'); if (!w || !sh) return;
+  w.style.setProperty('--sheetH', sh.offsetHeight + 'px');
+}
+function viewSheet(b) {
+  const ps = inYear(b.id, UI.year), z = zoneAt(N(b.x) + N(b.w) / 2, N(b.y) + N(b.h) / 2), phs = phasesOf(b.id, UI.year).filter(ph => ps.some(p => N(p.phase) === ph));
+  let h = `<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px"><div style="min-width:0"><h2>${esc(b.name)}</h2><p class="sub">${TYPE[b.type] || 'Bed'} · ${sizeText(b)}${z ? ' · ' + esc((z.label || '').replace(/\s*\(guess\)/i, '').toLowerCase()) : ''}</p></div>${phs.length > 1 ? `<span class="planned">${phs.length} crops in a row</span>` : b.locked ? '<span class="note">Locked</span>' : ''}</div>`;
+  const strip = seasonStrip(b, UI.year); if (strip) h += `<div style="margin-top:10px">${strip}</div>`;
+  h += `<div class="pchips">${ps.map(p => `<button class="pchip" style="--c:${info(p).color}" data-act="plant" data-id="${esc(p.id)}">${icon(info(p).c, 26)}${esc(info(p).label)}</button>`).join('') || '<span class="note">Nothing planned yet</span>'}</div>`;
+  h += `<div class="actions">${isBed(b) ? '<button class="btn green" data-act="planner">Open bed</button>' : ''}<button class="btn" data-act="addplant">Add plant</button>${b.locked ? '' : '<button class="btn" data-act="place">Move</button>'}</div>`;
+  if (isRound(b)) h += bedIdeasHTML(b);
+  else h += `<p class="note" style="margin-top:10px">Ideas for this bed are inside Open bed.</p>`;
+  return h;
+}
+function editSheet(b) {
+  let h = `<div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px"><h2>${esc(b.name)}</h2><span class="note">${b.type === 'bag' ? 'Size in gallons' : b.locked ? 'Locked' : 'Drag a handle to resize'}</span></div>`;
+  if (b.type === 'bag') h += `<div class="sizes" role="radiogroup" aria-label="Bag size in gallons" style="margin-top:8px">${BAGS.map(([g]) => `<button class="vchip" role="radio" aria-pressed="${N(b.gal, 5) === g}" aria-checked="${N(b.gal, 5) === g}" data-act="gal" data-g="${g}" aria-label="${g} gallons">${g}</button>`).join('')}</div>`;
+  else if (b.type === 'pot') h += `<div class="row" style="align-items:center;margin-top:8px"><span style="flex:0 0 auto;font-weight:800">Pot size</span><button class="btn icon" data-act="potsz" data-d="-1" aria-label="Smaller">−</button><b style="flex:0 0 auto;font-size:20px">${Math.round(N(b.w) * 12)} in</b><button class="btn icon" data-act="potsz" data-d="1" aria-label="Bigger">+</button></div>`;
+  else h += `<p class="sub" style="margin-top:2px">${sizeText(b)}</p>`;
+  h += `<div class="actions">${isBed(b) ? '<button class="btn" data-act="size">Size</button>' : ''}<button class="btn" data-act="dup">Duplicate</button><button class="btn" data-act="locktog">${b.locked ? 'Unlock' : 'Lock'}</button><button class="btn danger" data-act="delbed">Delete</button></div>
+  <details class="more"${UI.more ? ' open' : ''}><summary data-act="moretoggle">Name and type</summary>
+  <label class="field">Name<input data-f="name" value="${esc(b.name)}"></label>
+  <label class="field" style="margin-top:8px">Type<select data-f="type">${Object.entries(TYPE).map(([k, v]) => `<option value="${k}"${b.type === k ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+  ${isBed(b) ? `<label style="display:flex;align-items:center;gap:10px;min-height:44px"><input type="checkbox" data-f="round"${b.round ? ' checked' : ''} style="width:22px;height:22px"> Rounded ends</label>` : ''}</details>`;
+  return h;
+}
+function sheetBody() {
+  if (!UI.sel) {
+    if (UI.edit) {
+      const big = [['raised', 'Raised bed'], ['ground', 'In-ground bed'], ['movable', 'Movable bed'], ['bag', 'Grow bag'], ['pot', 'Pot']];
+      return `<h2 style="font-size:22px">Add to the map</h2><p class="sub" style="margin-bottom:8px">New things appear in the middle of the map. Then drag them into place.</p><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">${big.map(([k, l]) => `<button class="btn${k === 'raised' ? ' green' : ''}" data-act="add" data-k="${k}">${l}</button>`).join('')}<button class="btn" data-act="addmenu">More items…</button></div>`;
+    }
+    const beds = S.beds.filter(b => inYear(b.id, UI.year).length);
+    return `<h2>${viewTitle()} · ${esc(UI.year)}</h2><p class="sub">${S.beds.length} beds &amp; containers · ${beds.length} planted</p>
+    ${gardenIdeasHTML()}<h3 style="font-size:17px;margin-top:16px">Beds &amp; containers</h3>
+    <div class="list" style="padding:0;margin-top:10px">${S.beds.map(b => `<button class="lrow" data-act="select" data-id="${esc(b.id)}"><span class="ico" style="width:36px;height:36px;background:${isRound(b) ? 'var(--bag)' : 'var(--bed)'};border-radius:${isRound(b) ? '50%' : '8px'}"></span><span><span class="nm">${esc(b.name)}</span><span class="ds">${esc(bedSub(b, UI.year) || 'Nothing planned')}</span></span></button>`).join('')}</div>`;
+  }
+  const it = findItem(UI.sel.t, UI.sel.id); if (!it) { UI.sel = null; return sheetBody(); }
+  if (UI.sel.t === 'feat') return featSheet(it);
+  return UI.edit ? editSheet(it) : viewSheet(it);
+}
+function featSheet(f) {
+  const k = f.kind; let size = '';
+  if (!UI.edit) return `<h2>${esc(f.label || FKIND[k] || 'Item')}</h2><p class="sub">${FKIND[k] || 'Map item'}${f.locked ? ' · locked' : ''}</p><div class="actions">${f.locked ? '' : '<button class="btn" data-act="place">Move or change</button>'}<button class="btn" data-act="deselect">Close</button></div>`;
+  if (k === 'tree') size = `<label class="field">Canopy across (ft)<input type="number" min="2" step="1" data-ff="canopy" value="${N(f.r, 5) * 2}"></label>`;
+  else if (k === 'fence') { const dx = N(f.x2) - N(f.x), dy = N(f.y2) - N(f.y); size = `<label class="field">Length (ft)<input type="number" min="1" step=".5" data-ff="len" value="${r1(Math.hypot(dx, dy))}"></label><label class="field">Angle (°)<input type="number" step="5" data-ff="ang" value="${Math.round(Math.atan2(dy, dx) * 180 / Math.PI)}"></label>`; }
+  else if (k !== 'door' && !f.pts) size = `<label class="field">Width (ft)<input type="number" min=".5" step=".5" data-ff="w" value="${r1(N(f.w))}"></label><label class="field">Length (ft)<input type="number" min=".5" step=".5" data-ff="h" value="${r1(N(f.h))}"></label>`;
+  return `<h2>${esc(f.label || FKIND[k] || 'Item')}</h2><p class="sub">${FKIND[k] || 'Map item'}${f.locked ? ' · locked' : ''}</p>
+  <label class="field" style="margin-top:10px">Label<input data-ff="label" value="${esc(f.label || '')}"></label>
+  ${k === 'zone' ? `<label class="field" style="margin-top:8px">Light<select data-ff="sun">${[['full', 'Full sun'], ['part', 'Part sun'], ['shade', 'Shade']].map(([a, b]) => `<option value="${a}"${f.sun === a ? ' selected' : ''}>${b}</option>`).join('')}</select></label>` : ''}
+  ${size ? `<div class="row" style="margin-top:8px">${size}</div>` : ''}
+  <label style="display:flex;align-items:center;gap:10px;min-height:44px;margin-top:4px"><input type="checkbox" data-ff="locked"${f.locked ? ' checked' : ''} style="width:22px;height:22px"> Lock in place (taps go through to what's underneath)</label>
+  <div class="actions"><button class="btn danger" data-act="delfeat">Delete</button><button class="btn" data-act="deselect">Done</button></div>`;
+}
+
 /* ---------------- render ---------------- */
 function render() {
   const app = $('#app');
-  const view = UI.tab === 'yard' ? yardView() : UI.tab === 'calendar' ? calendarView() : UI.tab === 'plants' ? plantsView() : settingsView();
+  const view = UI.tab === 'today' ? todayView() : UI.tab === 'yard' ? yardView() : UI.tab === 'calendar' ? calendarView() : UI.tab === 'seeds' ? seedsView() : settingsView();
   app.innerHTML = view;
+  document.body.classList.toggle('yardmode', UI.tab === 'yard');
   document.querySelectorAll('.tabs button').forEach(b => { if (b.dataset.tab === UI.tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
-  if (UI.tab === 'yard') { drawMap(); const mb = $('#mapbox'); if (mb && !mb.__bound) { svg.addEventListener('pointerdown', onMapDown); svg.addEventListener('pointermove', onMapMove); svg.addEventListener('pointerup', onMapUp); svg.addEventListener('pointercancel', e => { ptrs.delete(e.pointerId); pinch = null; if (drag && drag.moved && drag.mode !== 'pan') { drag = null; commit(); } else { drag = null; drawMap(); } }); svg.addEventListener('wheel', onWheel, { passive: false }); mb.__bound = true; } }
-  renderOv(); renderBS();
+  if (UI.tab === 'yard') { sizeYard(); drawMap(); const mb = $('#mapbox'); if (mb && !mb.__bound) { svg.addEventListener('pointerdown', onMapDown); svg.addEventListener('pointermove', onMapMove); svg.addEventListener('pointerup', onMapUp); svg.addEventListener('pointercancel', e => { ptrs.delete(e.pointerId); pinch = null; if (drag && drag.moved && drag.mode !== 'pan') { drag = null; commit(); } else { drag = null; drawMap(); } }); svg.addEventListener('wheel', onWheel, { passive: false }); mb.__bound = true; } }
+  renderOv(); renderBS(); renderToast();
 }
 function renderOv() {
   const o = UI.ov, el = $('#ov'), y = el.firstElementChild ? el.firstElementChild.scrollTop : 0;
@@ -1184,6 +1520,7 @@ function renderOv() {
   else if (o.t === 'plant') { const p = plOf(o.id); h = p ? plantOv(p) : ''; }
   else if (o.t === 'crop') h = cropOv(o.k);
   else if (o.t === 'import') h = importOv();
+  else if (o.t === 'notify') h = notifyOv();
   if (!h) { UI.ov = null; el.innerHTML = ''; return; }
   const same = el.dataset.key === o.t + ':' + (o.id || o.k);
   el.innerHTML = h; el.dataset.key = o.t + ':' + (o.id || o.k); document.body.style.overflow = 'hidden';
@@ -1213,8 +1550,9 @@ function addFeature(k) {
   if (k === 'zone') f.sun = 'full'; if (k === 'fence') { f.x2 = f.x + 6; f.y2 = f.y; } if (k === 'tree') { f.x = cx; f.y = cy; f.r = 6; } if (k === 'door') { f.x = cx; f.y = cy; }
   Y.features.push(f); putYard(Y); return f;
 }
-function newPlanting(bedId, crop, variety) {
+function newPlanting(bedId, crop, variety, phase) {
   const c = cropByKey(crop) || {}, p = { id: rid(), year: +UI.year, bedId, crop: crop.startsWith('my:') ? '' : crop, variety: variety || '', qty: '', again: '' };
+  if (N(phase) > 0 && !c.per) p.phase = N(phase);
   if (crop.startsWith('my:')) p.seedId = crop.slice(3);
   if (c.per) p.perennial = true;
   if (variety) rememberVariety(crop, variety);
@@ -1228,7 +1566,7 @@ function paint(k, val) {
 let sqDrag = null;
 function sqDown(e) {
   const sq = e.target.closest('.sq'); if (!sq || !UI.ov || UI.ov.t !== 'planner') return; e.preventDefault();
-  const b = bedOf(UI.ov.id), lay = layoutOf(b.id, UI.year), cur = cellsOf(b, lay, acrossOf(b, lay))[sq.dataset.sq];
+  const b = bedOf(UI.ov.id), lay = layoutOf(b.id, UI.year, UI.phase), cur = cellsOf(b, lay, acrossOf(b, lay))[sq.dataset.sq];
   const tool = UI.tool;
   sqDrag = { val: tool === 'erase' ? null : (cur === tool ? null : tool), first: sq.dataset.sq, moved: false, done: new Set([sq.dataset.sq]) };
   try { $('#sqgrid').setPointerCapture(e.pointerId); } catch (x) {}
@@ -1243,8 +1581,8 @@ function copyLastYear(b) {
   const prevY = UI.year - 1, prev = S.plantings.filter(p => p.bedId === b.id && +p.year === prevY && !p.perennial);
   S.plantings = S.plantings.filter(p => !(p.bedId === b.id && +p.year === +UI.year && !p.perennial));
   const map = {}; prev.forEach(p => { const n = { ...clone(p), id: rid(), year: +UI.year, again: '', shift: 0 }; map[p.id] = n.id; S.plantings.push(n); });
-  const pl = layoutOf(b.id, prevY); S.layouts = S.layouts.filter(l => !(l.bedId === b.id && +l.year === +UI.year));
-  if (pl) { const nl = clone(pl); nl.id = b.id + '_' + UI.year; nl.year = +UI.year; const remap = o => { for (const k in o) o[k] = map[o[k]] || null; for (const k in o) if (!o[k]) delete o[k]; };
+  const pls = S.layouts.filter(l => l.bedId === b.id && +l.year === prevY); S.layouts = S.layouts.filter(l => !(l.bedId === b.id && +l.year === +UI.year));
+  for (const pl of pls) { const nl = clone(pl), ph = N(pl.phase); nl.id = b.id + '_' + UI.year + (ph ? '_p' + ph : ''); nl.year = +UI.year; const remap = o => { for (const k in o) o[k] = map[o[k]] || null; for (const k in o) if (!o[k]) delete o[k]; };
     remap(nl.cells || {}); if (nl.alt) for (const a in nl.alt) remap(nl.alt[a]); S.layouts.push(nl); }
   UI.tool = null;
 }
@@ -1261,7 +1599,7 @@ window.__gpSaved = ok => { const n = $('#bkNote'); if (n) n.textContent = ok ? '
 
 document.addEventListener('click', e => {
   const tb = e.target.closest('.tabs button');
-  if (tb) { UI.tab = tb.dataset.tab; UI.confirm = null; UI.placing = null; window.scrollTo(0, 0); render(); return; }
+  if (tb) { UI.tab = tb.dataset.tab; UI.confirm = null; UI.edit = false; UI.layers = false; UI.search = ''; window.scrollTo(0, 0); render(); return; }
   const el = e.target.closest('[data-act]'); if (!el) return;
   const a = el.dataset.act, d = el.dataset;
   if (a !== UI.confirm && !['moretoggle'].includes(a)) { /* confirmations reset on other actions */ }
@@ -1271,28 +1609,51 @@ document.addEventListener('click', e => {
     case 'sun': UI.sun = !UI.sun; render(); break;
     case 'zin': case 'zout': { if (!svg || !UI.cam) break; const m = mapPx(); zoomAt(m.l + m.w / 2, m.t + m.h / 2, a === 'zin' ? 1 / 1.5 : 1.5); break; }
     case 'zfit': UI.cam = null; drawMap(); break;
-    case 'place': if (sel && !sel.locked) { UI.placing = { ...UI.sel }; showItem(sel); render(); } break;
-    case 'placedone': UI.placing = null; render(); break;
-    case 'nudgeit': { const P = UI.placing && findItem(UI.placing.t, UI.placing.id); if (P) { moveItem(UI.placing.t, UI.placing.id, P, +d.dx * .25, +d.dy * .25); save(); drawMap(); } break; }
-    case 'rotit': { const P = UI.placing; if (P) { applyTo('bed', P.id, it => { const cx = N(it.x) + N(it.w) / 2, cy = N(it.y) + N(it.h) / 2; [it.w, it.h] = [it.h, it.w]; it.x = cx - N(it.w) / 2; it.y = cy - N(it.h) / 2; }); save(); drawMap(); } break; }
+    case 'place': if (sel && !sel.locked) { UI.edit = true; UI.layers = false; showItem(sel); render(); } break;
+    case 'editlayout': UI.edit = true; UI.layers = false; UI.search = ''; render(); break;
+    case 'editdone': UI.edit = false; render(); break;
+    case 'nudgeit': { if (sel && !sel.locked) { pushUndo(); moveItem(UI.sel.t, UI.sel.id, sel, +d.dx * .25, +d.dy * .25); save(); drawMap(); const ub = document.querySelector('[data-act="undo"]'); if (ub) ub.disabled = false; } break; }
+    case 'undo': if (popUndo()) { UI.toast = null; renderToast(); if (UI.sel && !findItem(UI.sel.t, UI.sel.id)) UI.sel = null; commit(); } break;
+    case 'layers': UI.layers = !UI.layers; render(); break;
+    case 'sheetsize': UI.sheetBig = !UI.sheetBig; render(); break;
+    case 'sresult': { UI.sel = { t: d.t, id: d.id }; UI.search = ''; UI.more = false; showItem(findItem(d.t, d.id)); render(); break; }
+    case 'locktog': if (sel) { pushUndo(); applyTo(UI.sel.t, sel.id, it => { it.locked = !it.locked; }); commit(); } break;
+    case 'settingsopen': if (UI.tab !== 'settings') UI.prevTab = UI.tab; UI.tab = 'settings'; UI.edit = false; window.scrollTo(0, 0); render(); break;
+    case 'settingsback': UI.tab = UI.prevTab || 'today'; render(); break;
+    case 'notifyopen': UI.notifyPerm = null; UI.ov = { t: 'notify', k: 'n' }; render(); break;
+    case 'ntoggle': { const n = notifyS(); n[d.k] = !n[d.k]; S.settings = { ...sett(), notify: n }; if (n[d.k] && APP && window.GP && GP.requestNotify) try { GP.requestNotify(); } catch (x) {} save(); renderOv(); break; }
+    case 'nask': if (APP && window.GP && GP.requestNotify) GP.requestNotify(); break;
+    case 'nsettings': if (APP && window.GP && GP.openNotifySettings) GP.openNotifySettings(); break;
+    case 'jobdone': { if (S.done[d.id]) delete S.done[d.id]; else S.done[d.id] = 1; commit(); break; }
+    case 'jobopen': UI.ov = { t: 'plant', id: d.id }; render(); break;
+    case 'seedmode': UI.seedMode = d.v; render(); break;
+    case 'seedcat': UI.seedCat = d.c; render(); break;
+    case 'seedmore': UI.expanded[d.k] = !UI.expanded[d.k]; updateList('slist', seedListHTML()); break;
+    case 'seedplant': UI.ov = { t: 'crop', k: d.k }; UI.cropVar = d.v || null; UI.bs = 'bed'; render(); break;
+    case 'calmode': UI.calMode = d.v; render(); break;
+    case 'phase': UI.phase = +d.n; UI.tool = null; UI.sq = null; renderOv(); break;
+    case 'phaseadd': { const b = bedOf(UI.ov.id), phs = phasesOf(b.id, UI.year).filter(ph => phaseName(b, ph)); UI.phase = phs.length ? Math.max(...phs) + 1 : 1; UI.tool = null; UI.sq = null;
+      UI.pick = { bedId: b.id, step: 'crop', q: '', cat: 'All', sort: 'fit', f: {}, open: false }; UI.bs = 'pick'; renderOv(); renderBS(); break; }
+    case 'locfind': findLocation(); break;
+    case 'locpick': S.settings = { ...sett(), loc: { name: d.name, lat: +d.lat, lon: +d.lon } }; commit(); wxRefresh(true); break;
+    case 'locoff': S.settings = { ...sett(), loc: null }; commit(); break;
     case 'addmenu': UI.bs = 'add'; renderBS(); break;
     case 'bsclose': UI.bs = null; UI.pick = null; renderBS(); break;
-    case 'add': {
+    case 'add': { pushUndo();
       if (['raised', 'ground', 'movable', 'bag', 'pot'].includes(d.k)) { const b = newBed(d.k); S.beds.push(b); UI.sel = { t: 'bed', id: b.id }; }
       else { const f = addFeature(d.k); UI.sel = { t: 'feat', id: f.id }; }
-      UI.placing = { ...UI.sel };
-      UI.bs = null; UI.tab = 'yard'; commit(); break; }
+      UI.edit = true; UI.bs = null; UI.tab = 'yard'; commit(); break; }
     case 'select': UI.sel = { t: 'bed', id: d.id }; UI.more = false; showItem(bedOf(d.id)); render(); window.scrollTo({ top: 0, behavior: 'smooth' }); break;
-    case 'deselect': UI.sel = null; UI.placing = null; render(); break;
+    case 'deselect': UI.sel = null; render(); break;
     case 'moretoggle': e.preventDefault(); UI.more = !UI.more; render(); break;
-    case 'gal': if (sel) { const s = BAGS.find(q => q[0] === +d.g); const r0 = N(sel.w) / 2, cx = N(sel.x) + r0, cy = N(sel.y) + r0; applyTo('bed', sel.id, it => { it.gal = s[0]; it.w = it.h = s[1] / 12; it.x = cx - it.w / 2; it.y = cy - it.w / 2; }); commit(); } break;
-    case 'potsz': if (sel) { const r0 = N(sel.w) / 2, cx = N(sel.x) + r0, cy = N(sel.y) + r0, inch = Math.max(4, Math.min(48, Math.round(N(sel.w) * 12) + (+d.d))); applyTo('bed', sel.id, it => { it.w = it.h = inch / 12; it.x = cx - it.w / 2; it.y = cy - it.w / 2; }); commit(); } break;
-    case 'planner': if (sel) { UI.ov = { t: 'planner', id: sel.id }; UI.sq = null; UI.tool = null; UI.confirm = null; render(); } break;
-    case 'openplanner': UI.ov = { t: 'planner', id: d.id }; UI.sq = null; UI.tool = null; render(); break;
+    case 'gal': if (sel) { pushUndo(); const s = BAGS.find(q => q[0] === +d.g); const r0 = N(sel.w) / 2, cx = N(sel.x) + r0, cy = N(sel.y) + r0; applyTo('bed', sel.id, it => { it.gal = s[0]; it.w = it.h = s[1] / 12; it.x = cx - it.w / 2; it.y = cy - it.w / 2; }); commit(); } break;
+    case 'potsz': if (sel) { pushUndo(); const r0 = N(sel.w) / 2, cx = N(sel.x) + r0, cy = N(sel.y) + r0, inch = Math.max(4, Math.min(48, Math.round(N(sel.w) * 12) + (+d.d))); applyTo('bed', sel.id, it => { it.w = it.h = inch / 12; it.x = cx - it.w / 2; it.y = cy - it.w / 2; }); commit(); } break;
+    case 'planner': if (sel) { UI.ov = { t: 'planner', id: sel.id }; UI.phase = mapPhase(sel); UI.sq = null; UI.tool = null; UI.confirm = null; render(); } break;
+    case 'openplanner': { const b = bedOf(d.id); if (!b) break; if (isRound(b)) { UI.tab = 'yard'; UI.sel = { t: 'bed', id: b.id }; UI.ov = null; showItem(b); render(); break; } UI.ov = { t: 'planner', id: d.id }; UI.phase = mapPhase(b); UI.sq = null; UI.tool = null; render(); break; }
     case 'size': if (sel) { UI.ov = { t: 'size', id: sel.id }; render(); } break;
-    case 'dup': if (sel) { const n = { ...clone(sel), id: rid(), x: N(sel.x) + N(sel.w) + .5, locked: false, name: sel.name }; S.beds.push(n); UI.sel = { t: 'bed', id: n.id }; commit(); } break;
-    case 'delbed': if (sel) { if (UI.confirm !== 'delbed') { UI.confirm = 'delbed'; render(); break; } UI.confirm = null; const id = sel.id; S.plantings = S.plantings.filter(p => p.bedId !== id); S.layouts = S.layouts.filter(l => l.bedId !== id); removeFrom('beds', id); UI.sel = null; commit(); } break;
-    case 'delfeat': if (sel) { if (UI.confirm !== 'delfeat') { UI.confirm = 'delfeat'; render(); break; } UI.confirm = null; const Y = clone(yard()); Y.features = Y.features.filter(f => f.id !== sel.id); putYard(Y); UI.sel = null; commit(); } break;
+    case 'dup': if (sel) { pushUndo(); const n = { ...clone(sel), id: rid(), x: N(sel.x) + N(sel.w) + .5, locked: false, name: sel.name }; S.beds.push(n); UI.sel = { t: 'bed', id: n.id }; commit(); } break;
+    case 'delbed': if (sel) { pushUndo(); toast(`Deleted ${sel.name}`, true); const id = sel.id; S.plantings = S.plantings.filter(p => p.bedId !== id); S.layouts = S.layouts.filter(l => l.bedId !== id); removeFrom('beds', id); UI.sel = null; commit(); } break;
+    case 'delfeat': if (sel) { pushUndo(); toast(`Deleted ${sel.label || FKIND[sel.kind] || 'item'}`, true); const Y = clone(yard()); Y.features = Y.features.filter(f => f.id !== sel.id); putYard(Y); UI.sel = null; commit(); } break;
     case 'addplant': { const bid = UI.ov && UI.ov.t === 'planner' ? UI.ov.id : sel && sel.id; if (!bid) break; const bb = bedOf(bid); UI.pick = { bedId: bid, step: 'crop', q: '', cat: 'All', sort: 'fit', f: bb && isRound(bb) ? { fit: '1' } : {}, open: false }; UI.bs = 'pick'; renderBS(); break; }
     case 'pickcat': UI.pick.cat = d.c; renderBS(); break;
     case 'fopen': { const st = listSt(d.w); st.open = !st.open; d.w === 'pick' ? renderBS() : render(); break; }
@@ -1301,12 +1662,12 @@ document.addEventListener('click', e => {
     case 'pickcrop': UI.pick.k = d.k; UI.pick.step = 'var'; UI.pick.v = ''; UI.pick.custom = ''; renderBS(); break;
     case 'pickback': UI.pick.step = 'crop'; renderBS(); break;
     case 'pickvar': UI.pick.v = d.v; UI.pick.custom = ''; renderBS(); break;
-    case 'pickadd': { const t = ($('#pvIn') || {}).value; const v = (t && t.trim()) || UI.pick.v || ''; const p = newPlanting(UI.pick.bedId, UI.pick.k, v); if (UI.ov && UI.ov.t === 'planner') UI.tool = p.id; UI.bs = null; UI.pick = null; commit(); break; }
+    case 'pickadd': { const t = ($('#pvIn') || {}).value; const v = (t && t.trim()) || UI.pick.v || ''; const p = newPlanting(UI.pick.bedId, UI.pick.k, v, UI.ov && UI.ov.t === 'planner' ? UI.phase : 0); if (UI.ov && UI.ov.t === 'planner') UI.tool = p.id; UI.bs = null; UI.pick = null; commit(); break; }
     case 'plant': UI.ov = { t: 'plant', id: d.id }; UI.confirm = null; render(); break;
     case 'ovback': window.gpBack(); break;
     case 'tool': UI.tool = d.id; renderOv(); break;
     case 'across': { const b = bedOf(UI.ov.id), L = ensureLayout(b); L.across = +d.n; UI.sq = null; commit(); break; }
-    case 'copylast': { if (!S.plantings.some(p => p.bedId === UI.ov.id && +p.year === UI.year - 1 && !p.perennial)) { UI.confirm = 'nolast'; renderOv(); break; } if (UI.confirm !== 'copylast' && inYear(UI.ov.id, UI.year).some(p => !p.perennial)) { UI.confirm = 'copylast'; renderOv(); break; } UI.confirm = null; copyLastYear(bedOf(UI.ov.id)); commit(); break; }
+    case 'copylast': { if (!S.plantings.some(p => p.bedId === UI.ov.id && +p.year === UI.year - 1 && !p.perennial)) { toast(`Nothing was planted here in ${UI.year - 1}`); break; } pushUndo(); copyLastYear(bedOf(UI.ov.id)); UI.phase = 0; toast(`Copied the ${UI.year - 1} plan`, true); commit(); break; }
     case 'nudge': { const b = bedOf(UI.ov.id); applyTo('bed', b.id, it => { const v = Math.max(6, Math.round(N(it[d.k]) * 12) + (+d.d)); it[d.k] = v / 12; }); commit(); break; }
     case 'preset': { const b = bedOf(UI.ov.id), tall = N(b.h) >= N(b.w); applyTo('bed', b.id, it => { it.w = tall ? +d.w : +d.l; it.h = tall ? +d.l : +d.w; }); commit(); break; }
     case 'roundtog': applyTo('bed', UI.ov.id, it => { it.round = !it.round; }); commit(); break;
@@ -1314,7 +1675,7 @@ document.addEventListener('click', e => {
     case 'setvar': { const p = plOf(UI.ov.id); p.variety = d.v; linkSeed(p); commit(); break; }
     case 'savevar': { const p = plOf(UI.ov.id), v = ($('#varIn').value || '').trim(); if (!v) break; p.variety = v; const c = cropOf(p); if (c.k) rememberVariety(c.k, v); linkSeed(p); commit(); break; }
     case 'shift': { const p = plOf(UI.ov.id); p.shift = N(p.shift) + (+d.d); commit(); break; }
-    case 'delplant': { if (UI.confirm !== 'delplant') { UI.confirm = 'delplant'; renderOv(); break; } UI.confirm = null; const id = UI.ov.id; S.plantings = S.plantings.filter(p => p.id !== id); S.layouts.forEach(l => { const clean = o => { for (const k in o) if (o[k] === id) delete o[k]; }; clean(l.cells || {}); if (l.alt) for (const a in l.alt) clean(l.alt[a]); }); window.gpBack(); save(); break; }
+    case 'delplant': { pushUndo(); const pdel = plOf(UI.ov.id); toast(`Removed ${pdel ? info(pdel).label : 'plant'}`, true); const id = UI.ov.id; S.plantings = S.plantings.filter(p => p.id !== id); S.layouts.forEach(l => { const clean = o => { for (const k in o) if (o[k] === id) delete o[k]; }; clean(l.cells || {}); if (l.alt) for (const a in l.alt) clean(l.alt[a]); }); window.gpBack(); save(); break; }
     case 'crop': UI.ov = { t: 'crop', k: d.k }; UI.cropVar = null; UI.confirm = null; render(); break;
     case 'cat': UI.cat = d.c; render(); break;
     case 'cropvar': UI.cropVar = UI.cropVar === d.v ? null : d.v; renderOv(); break;
@@ -1322,21 +1683,21 @@ document.addEventListener('click', e => {
     case 'plantin': UI.bs = 'bed'; renderBS(); break;
     case 'suggadd': UI.pick = { bedId: d.bed, step: 'var', k: d.k, v: '', custom: '', q: '', cat: 'All' }; UI.bs = 'pick'; renderBS(); break;
     case 'intobed': { const p = newPlanting(d.id, UI.ov.k, UI.cropVar || ''); UI.bs = null; UI.ov = { t: 'plant', id: p.id }; commit(); break; }
-    case 'delcrop': { if (UI.confirm !== 'delcrop') { UI.confirm = 'delcrop'; renderOv(); break; } UI.confirm = null; const id = UI.ov.k.slice(3); S.seeds = S.seeds.filter(s => s.id !== id); UI.ov = null; commit(); break; }
+    case 'delcrop': { pushUndo(); toast('Deleted your plant', true); const id = UI.ov.k.slice(3); S.seeds = S.seeds.filter(s => s.id !== id); UI.ov = null; commit(); break; }
     case 'newcrop': UI.bs = 'newcrop'; renderBS(); break;
     case 'savecrop': {
       const name = ($('#ncName').value || '').trim(); if (!name) { $('#ncName').focus(); break; }
       const s = { id: rid(), custom: true, cropName: name, variety: name, cat: $('#ncCat').value, like: $('#ncLike').value, dtm: $('#ncD').value, sp: $('#ncSp').value, per: $('#ncPer').checked, notes: '' };
       S.seeds.push(s);
-      if (UI.pick && UI.pick.bedId) { UI.pick.k = 'my:' + s.id; UI.pick.step = 'var'; UI.pick.v = ''; UI.bs = 'pick'; }
+      pushUndo(); if (UI.pick && UI.pick.bedId) { UI.pick.k = 'my:' + s.id; UI.pick.step = 'var'; UI.pick.v = ''; UI.bs = 'pick'; }
       else { UI.bs = null; UI.ov = { t: 'crop', k: 'my:' + s.id }; }
       commit(); break; }
     case 'impopen': UI.imp = null; UI.ov = { t: 'import', k: 'import' }; UI.bs = null; render(); break;
     case 'impsheet': UI.imp.si = +d.i; impSetMap(); renderOv(); break;
     case 'impgo': UI.imp.done = runImport(); commit(); break;
-    case 'impmine': UI.ov = null; UI.imp = null; UI.tab = 'plants'; UI.cat = 'Mine'; UI.q = ''; render(); break;
+    case 'impmine': UI.ov = null; UI.imp = null; UI.tab = 'seeds'; UI.seedMode = 'mine'; UI.seedCat = 'All'; UI.seedQ = ''; render(); break;
     case 'impagain': UI.imp.done = null; renderOv(); break;
-    case 'delseed': { if (UI.confirm !== 'delseed:' + d.id) { UI.confirm = 'delseed:' + d.id; renderOv(); break; } UI.confirm = null; S.seeds = S.seeds.filter(x => x.id !== d.id); S.plantings.forEach(p => { if (p.seedId === d.id) delete p.seedId; }); commit(); break; }
+    case 'delseed': { pushUndo(); toast('Removed the seed packet', true); S.seeds = S.seeds.filter(x => x.id !== d.id); S.plantings.forEach(p => { if (p.seedId === d.id) delete p.seedId; }); commit(); break; }
     case 'zonedates': { const z = ZONES[zone()]; S.settings = { ...sett(), lastFrost: z[0], firstFrost: z[1] }; commit(); break; }
     case 'theme': try { localStorage.setItem(TKEY, d.v); } catch (x) {} applyTheme(); render(); break;
     case 'savebk': { const dt = new Date(); GP.saveFile(`garden-backup-${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}.json`, backupText()); break; }
@@ -1354,8 +1715,9 @@ document.addEventListener('change', e => {
   if (el.dataset.impFix != null) { UI.imp.fix[el.dataset.impFix] = el.value; renderOv(); return; }
   if (el.hasAttribute('data-zone')) { const z = el.value; S.settings = { ...sett(), zone: z, lastFrost: ZONES[z][0], firstFrost: ZONES[z][1] }; commit(); return; }
   if (el.id === 'rsFile') { const f = el.files[0]; if (f) f.text().then(tryRestore); return; }
+  if (el.hasAttribute('data-ntime')) { if (el.value) { S.settings = { ...sett(), notify: { ...notifyS(), time: el.value } }; save(); } return; }
   if (el.dataset.f && sel && UI.sel.t === 'bed') {
-    const f = el.dataset.f;
+    const f = el.dataset.f; pushUndo();
     applyTo('bed', sel.id, it => {
       if (f === 'round' || f === 'locked') it[f] = el.checked;
       else if (f === 'type') { it.type = el.value; if (it.type === 'bag') { it.gal = N(it.gal, 5); const s = BAGS.find(q => q[0] === it.gal) || BAGS[3]; it.w = it.h = s[1] / 12; } else if (it.type === 'pot') { it.w = it.h = Math.min(N(it.w), N(it.h), 2); } else if (Math.max(N(it.w), N(it.h)) < 2) { it.w = 2; it.h = 4; } }
@@ -1364,7 +1726,7 @@ document.addEventListener('change', e => {
     UI.more = true; commit(); return;
   }
   if (el.dataset.ff && sel && UI.sel.t === 'feat') {
-    const f = el.dataset.ff;
+    const f = el.dataset.ff; pushUndo();
     applyTo('feat', sel.id, x => {
       if (f === 'locked') { x.locked = el.checked; }
       else if (f === 'w' || f === 'h') x[f] = Math.max(.5, N(el.value, 1));
@@ -1387,21 +1749,36 @@ document.addEventListener('input', e => {
   if (e.target.id === 'psearch') { UI.q = e.target.value; updateList('plist', cropListHTML('pl', 'crop')); }
   if (e.target.id === 'pkq' && UI.pick) { UI.pick.q = e.target.value; updateList('pklist', cropListHTML('pick', 'pickcrop')); }
   if (e.target.id === 'pvIn' && UI.pick) { UI.pick.custom = e.target.value; }
+  if (e.target.id === 'ysearch') { UI.search = e.target.value; updateList('yresults', searchResults()); const yw = $('#yardwrap'); if (yw) yw.classList.toggle('popped', !!UI.search.trim() || UI.layers); }
+  if (e.target.id === 'ssearch') { UI.seedQ = e.target.value; updateList('slist', seedListHTML()); }
 });
 document.addEventListener('pointerdown', e => { if (e.target.closest && e.target.closest('#sqgrid')) sqDown(e); });
 document.addEventListener('pointermove', sqMove);
 document.addEventListener('pointerup', sqUp);
 document.addEventListener('pointercancel', sqUp);
 let rzT = null;
-window.addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(() => { if (UI.tab === 'yard') drawMap(); if (UI.ov && UI.ov.t !== 'plant') renderOv(); }, 120); });
+window.addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(() => { if (UI.tab === 'yard') { sizeYard(); drawMap(); } if (UI.ov && UI.ov.t !== 'plant') renderOv(); }, 120); });
 
+async function findLocation() {
+  const q = (($('#locq') || {}).value || '').trim(), box = $('#locres'); if (!box) return;
+  if (q.length < 2) { box.innerHTML = '<p class="note">Type a town or ZIP code.</p>'; return; }
+  box.innerHTML = '<p class="note">Looking…</p>';
+  try {
+    const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en&format=json`);
+    const j = await r.json(), res = (j.results || []);
+    box.innerHTML = res.length ? res.map(x => { const name = [x.name, x.admin1 && x.country_code === 'US' ? x.admin1 : x.country].filter(Boolean).join(', ');
+      return `<button class="lrow" data-act="locpick" data-name="${esc(name)}" data-lat="${x.latitude}" data-lon="${x.longitude}"><span><span class="nm">${esc(name)}</span><span class="ds">${esc([x.admin2, x.postcodes && x.postcodes[0]].filter(Boolean).join(' · '))}</span></span></button>`; }).join('') : '<p class="note">No places found. Try the town name.</p>';
+  } catch (e) { box.innerHTML = '<p class="note">Couldn’t search right now. Check the phone’s connection.</p>'; }
+}
 /* Android back button */
 window.gpBack = () => {
   if (UI.bs) { UI.bs = null; UI.pick = null; renderBS(); return true; }
   if (UI.ov) { const o = UI.ov; UI.ov = null; UI.confirm = null; if (o.t === 'plant' && UI.tab === 'yard' && UI.sel) {} render(); return true; }
-  if (UI.placing) { UI.placing = null; render(); return true; }
+  if (UI.layers || UI.search) { UI.layers = false; UI.search = ''; render(); return true; }
+  if (UI.edit) { UI.edit = false; render(); return true; }
   if (UI.sel) { UI.sel = null; render(); return true; }
-  if (UI.tab !== 'yard') { UI.tab = 'yard'; render(); return true; }
+  if (UI.tab === 'settings') { UI.tab = UI.prevTab || 'today'; render(); return true; }
+  if (UI.tab !== 'today') { UI.tab = 'today'; render(); return true; }
   return false;
 };
 
@@ -1410,7 +1787,10 @@ applyTheme();
 (async () => {
   if (!load()) { try { const r = await fetch('seed.json'); if (r.ok) { importAll(await r.json()); save(); } } catch (e) {} }
   { let ch = migrateSeeds(); if (migrateYard()) ch = true; for (const p of S.plantings) if (p.perennial === undefined && cropOf(p).per) { p.perennial = true; ch = true; } if (ch) save(); }
+  if (window.__GPTEST) window.__T = { S, UI, render, save, isRound, inYear };
+  if (takeNotifDone()) save();
   render();
   requestAnimationFrame(() => { if (UI.tab === 'yard' && svg && svg.clientWidth !== lastW) drawMap(); });
+  wxRefresh(false); pushSchedule();
 })();
 })();
